@@ -6,7 +6,7 @@ Everything is plain HTML, CSS and JavaScript. No packages, no build step, no net
 
 ![Screenshot of the dashboard](img/screenshot.png)
 
-**Live demo:** `https://zakariyakhalid.com/tokens`
+**Live demo:** [www.zakariyakhalid.com/tokens](https://zakariyakhalid.com/tokens)
 
 ## What you can do
 
