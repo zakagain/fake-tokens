@@ -4,15 +4,13 @@ A small, dark dashboard for your token usage. It has two looks: a pitch-black pr
 
 Everything is plain HTML, CSS and JavaScript. No packages, no build step, no network calls.
 
-![Screenshot of the dashboard](docs/screenshot.png)
+![Screenshot of the dashboard](img/screenshot.png)
 
-*Screenshot placeholder — add your own capture as `docs/screenshot.png`.*
-
-**Live demo:** `https://your-user.github.io/your-repo` — *placeholder, replace with your link*
+**Live demo:** `https://zakariyakhalid.com/tokens`
 
 ## What you can do
 
-- Switch between **OpenAI / Codex** and **Anthropic / Claude** from the top bar or the settings drawer. Your choice is remembered.
+- Switch between **OpenAI's Codex** and **Anthropic's Claude** from the top bar or the settings drawer. Your choice is remembered.
 - Change the name, handle and initials. The avatar color comes from a hash of the name and initials, so it changes by itself as you type.
 - Upload a photo for the avatar, then zoom and nudge it until the crop looks right.
 - See your tokens by day, by week, or as a running total. Hover any day, bar or point for the exact number.
@@ -55,16 +53,6 @@ The profile details and the style are written into the address, so you can bookm
 | `view` | `daily`, `weekly` or `cumulative` | `daily` |
 
 Your avatar image and every Claude field are kept in this browser only. That keeps links short and avoids sending a photo inside a URL.
-
-## Files
-
-```
-index.html    markup for both styles and the drawer
-styles.css    theme, layouts, charts, tooltips
-app.js        data, charts, avatar hash, saved state, PNG export
-LICENSE       MIT
-README.md     this file
-```
 
 ## A note on the data
 
