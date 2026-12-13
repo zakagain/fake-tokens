@@ -1,0 +1,1664 @@
+/* ==========================================================================
+   Token activity — usage dashboard
+   Vanilla JS. No dependencies, no build step.
+
+   Styles:
+     openai  — pitch-black profile, stats pill, contribution heatmap.
+     claude  — charcoal usage card with limits, session and breakdown.
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  /* ----------------------------- constants ----------------------------- */
+  var YEAR = 2026;
+  var DAYS = 365;
+  var COLS = 53;
+  var ROWS = 7;
+  var CELL = 11;
+  var GAP = 3;
+  var OFFSET = new Date(YEAR, 0, 1).getDay(); // Thursday = 4
+  var PEAK_IDX = Math.round((new Date(YEAR, 9, 14) - new Date(YEAR, 0, 1)) / 86400000);
+
+  var COLORS = { 0: "#1C1C1E", 1: "#60A5FA", 2: "#3B82F6", 3: "#1D4ED8", 4: "#1E3A8A" };
+  var PALETTE = ["#B84A39", "#3B6E8C", "#3A7D5C", "#7A4988", "#B5652A", "#4C51BF"];
+  var VIEWS = ["daily", "weekly", "cumulative"];
+  var STYLES = ["openai", "claude"];
+  var RANGES = ["24h", "7d", "30d"];
+  var FILTERS = ["All", "Opus", "Sonnet"];
+  var RANGE_KEY = { "24h": "share24", "7d": "share7", "30d": "share30" };
+  var MODEL_FACTOR = { All: 1, Opus: 1.12, Sonnet: 0.78 };
+
+  var STORE_KEY = "token-activity:profile:v1";
+  var EXPORT_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+  var MONO_FONT = 'Menlo, Consolas, "Courier New", monospace';
+
+  var DEFAULTS = {
+    name: "Your Name",
+    handle: "@yourhandle",
+    initials: "YN",
+    color: "",
+    style: "openai",
+    avatar: "",
+    avatarZoom: 1,
+    avatarX: 0,
+    avatarY: 0,
+    peak: 2418940120,
+    lifetime: 248600000000,
+    longest: 142,
+    current: 48,
+    density: 92,
+    view: "daily",
+    claude: {
+      model: "Opus 5",
+      limit5: 100,
+      reset5: "Resets in 4 hr 23 min",
+      limitWeek: 11,
+      resetWeek: "Resets Tue 11:59 PM",
+      cost: "$34.18",
+      apiTime: "5m 12s",
+      activeTime: "5m 21s",
+      linesAdd: 935,
+      linesRemove: 0,
+      opusShare: 100,
+      cacheHit: 61,
+      input: "204",
+      output: "75.5k",
+      cacheRead: "17.5M",
+      cacheWrite: "11M",
+      share24: 89,
+      share7: 76,
+      share30: 64,
+      range: "24h",
+      modelFilter: "All"
+    }
+  };
+
+  /* ------------------------------ helpers ------------------------------ */
+  function el(id) { return document.getElementById(id); }
+
+  var nf = new Intl.NumberFormat("en-US");
+  var fmtMD = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+  var fmtMDY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+  function clamp(n, min, max) { return Math.min(max, Math.max(min, n)); }
+
+  function trim1(v) { return (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, ""); }
+
+  function fmtShort(n) {
+    if (!isFinite(n) || n <= 0) return "0";
+    if (n >= 1e12) return trim1(n / 1e12) + "T";
+    if (n >= 1e9) return trim1(n / 1e9) + "B";
+    if (n >= 1e6) return trim1(n / 1e6) + "M";
+    if (n >= 1e3) return trim1(n / 1e3) + "K";
+    return String(Math.round(n));
+  }
+
+  function parseTokens(raw) {
+    if (raw == null) return null;
+    var s = String(raw).trim().replace(/[,\s_]/g, "").toUpperCase();
+    var m = s.match(/^(\d+(?:\.\d+)?)(K|M|B|T)?$/);
+    if (!m) return null;
+    var mult = { K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[m[2]] || 1;
+    var n = parseFloat(m[1]) * mult;
+    return isFinite(n) ? Math.round(n) : null;
+  }
+
+  function toInt(raw) {
+    var n = parseInt(String(raw).replace(/[^\d]/g, ""), 10);
+    return isFinite(n) ? Math.max(0, n) : null;
+  }
+
+  function hashString(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function avatarColor() {
+    if (state.color) return state.color;
+    var seed = (state.name || "") + "|" + (state.initials || "");
+    return PALETTE[hashString(seed) % PALETTE.length];
+  }
+
+  function deriveInitials(name) {
+    var words = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return "";
+    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+    return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
+  }
+
+  function pctText(n) { return clamp(Math.round(n), 0, 100) + "%"; }
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* --------------------------- state loading --------------------------- */
+  var state = null;
+  var initialsAuto = true;
+
+  function sanitizeClaude(raw) {
+    var d = DEFAULTS.claude;
+    var out = Object.assign({}, d, raw || {});
+
+    ["model", "reset5", "resetWeek", "cost", "apiTime", "activeTime", "input", "output", "cacheRead", "cacheWrite"].forEach(function (key) {
+      if (typeof out[key] !== "string") out[key] = d[key];
+    });
+
+    ["limit5", "limitWeek", "opusShare", "cacheHit", "share24", "share7", "share30"].forEach(function (key) {
+      var n = Number(out[key]);
+      out[key] = isFinite(n) ? clamp(Math.round(n), 0, 100) : d[key];
+    });
+
+    ["linesAdd", "linesRemove"].forEach(function (key) {
+      var n = Number(out[key]);
+      out[key] = isFinite(n) ? Math.max(0, Math.round(n)) : d[key];
+    });
+
+    out.range = RANGES.indexOf(out.range) === -1 ? d.range : out.range;
+    out.modelFilter = FILTERS.indexOf(out.modelFilter) === -1 ? d.modelFilter : out.modelFilter;
+
+    return out;
+  }
+
+  function sanitize(raw) {
+    raw = raw || {};
+
+    return {
+      name: typeof raw.name === "string" ? raw.name : DEFAULTS.name,
+      handle: typeof raw.handle === "string" ? raw.handle : DEFAULTS.handle,
+      initials: typeof raw.initials === "string" ? raw.initials.slice(0, 3) : DEFAULTS.initials,
+      color: typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color.toUpperCase() : "",
+      style: STYLES.indexOf(raw.style) === -1 ? "openai" : raw.style,
+      avatar: typeof raw.avatar === "string" && raw.avatar.indexOf("data:image/") === 0 ? raw.avatar : "",
+      avatarZoom: clamp(Number(raw.avatarZoom) || 1, 1, 2.5),
+      avatarX: clamp(Number(raw.avatarX) || 0, -50, 50),
+      avatarY: clamp(Number(raw.avatarY) || 0, -50, 50),
+      peak: clamp(Number(raw.peak) || DEFAULTS.peak, 1e6, 1e15),
+      lifetime: clamp(Number(raw.lifetime) || DEFAULTS.lifetime, 0, 1e15),
+      longest: raw.longest === undefined || raw.longest === null || raw.longest === "" ? DEFAULTS.longest : clamp(Math.round(Number(raw.longest) || 0), 0, 100000),
+      current: raw.current === undefined || raw.current === null || raw.current === "" ? DEFAULTS.current : clamp(Math.round(Number(raw.current) || 0), 0, 100000),
+      density: clamp(Math.round(Number(raw.density) || DEFAULTS.density), 50, 100),
+      view: VIEWS.indexOf(raw.view) === -1 ? "daily" : raw.view,
+      claude: sanitizeClaude(raw.claude)
+    };
+  }
+
+  function fromQuery(q) {
+    var patch = {};
+    var name = q.get("name");
+    var handle = q.get("handle");
+    var initials = q.get("initials");
+    var color = q.get("color");
+    var style = q.get("style");
+    var peak = parseTokens(q.get("peak"));
+    var lifetime = parseTokens(q.get("lifetime"));
+    var longest = toInt(q.get("longest"));
+    var current = toInt(q.get("current"));
+    var density = toInt(q.get("density"));
+    var view = q.get("view");
+
+    if (name !== null) patch.name = name;
+    if (handle !== null) patch.handle = handle;
+    if (initials !== null) patch.initials = initials;
+    if (color !== null) patch.color = color;
+    if (style !== null) patch.style = style;
+    if (peak !== null) patch.peak = peak;
+    if (lifetime !== null) patch.lifetime = lifetime;
+    if (longest !== null) patch.longest = longest;
+    if (current !== null) patch.current = current;
+    if (density !== null) patch.density = density;
+    if (view !== null) patch.view = view;
+
+    return patch;
+  }
+
+  function loadState() {
+    var base = {};
+
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (raw) base = JSON.parse(raw) || {};
+    } catch (e) { /* storage may be blocked */ }
+
+    try {
+      var q = new URLSearchParams(location.search);
+      var hasParams = false;
+      q.forEach(function () { hasParams = true; });
+      if (hasParams) base = Object.assign({}, base, fromQuery(q));
+    } catch (e) { /* ignore malformed URLs */ }
+
+    state = sanitize(base);
+    initialsAuto = state.initials === deriveInitials(state.name);
+  }
+
+  function save() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+    scheduleUrl();
+  }
+
+  var urlTimer = null;
+
+  function scheduleUrl() {
+    clearTimeout(urlTimer);
+    urlTimer = setTimeout(writeUrl, 250);
+  }
+
+  // The URL carries the profile and the style. Large values (the avatar image
+  // and the whole Claude panel) stay in localStorage only.
+  function writeUrl() {
+    try {
+      var q = new URLSearchParams();
+      q.set("name", state.name);
+      q.set("handle", state.handle);
+      q.set("initials", state.initials);
+      q.set("peak", fmtShort(state.peak));
+      q.set("lifetime", fmtShort(state.lifetime));
+      q.set("longest", String(state.longest));
+      q.set("current", String(state.current));
+      q.set("density", String(state.density));
+      q.set("view", state.view);
+      q.set("style", state.style);
+      if (state.color) q.set("color", state.color);
+      history.replaceState(null, "", location.pathname + "?" + q.toString());
+    } catch (e) { /* file:// or sandboxed contexts */ }
+  }
+
+  /* ---------------------------- data model ---------------------------- */
+  var baseDays = (function () {
+    var rnd = mulberry32(20260101);
+    var out = [];
+    for (var i = 0; i < DAYS; i++) {
+      out.push({ date: new Date(YEAR, 0, 1 + i), r: rnd(), b: rnd(), t: rnd() });
+    }
+    return out;
+  })();
+
+  var EMPTY_ORDER = baseDays.map(function (_, i) { return i; }).sort(function (a, b) {
+    return baseDays[a].r - baseDays[b].r;
+  });
+
+  var dailyCounts = [];
+  var weeklySums = [];
+  var cumulativeSeries = [];
+
+  function colOf(i) { return Math.floor((i + OFFSET) / ROWS); }
+
+  function colMonday(col) {
+    for (var k = 0; k < ROWS; k++) {
+      var i = col * ROWS - OFFSET + k;
+      if (i >= 0 && i < DAYS && baseDays[i].date.getDay() === 1) return baseDays[i].date;
+    }
+    var first = Math.max(0, col * ROWS - OFFSET);
+    return baseDays[Math.min(first, DAYS - 1)].date;
+  }
+
+  function colSunday(col) {
+    var mon = colMonday(col);
+    var d = new Date(mon.getTime());
+    d.setDate(d.getDate() + 6);
+    return d;
+  }
+
+  function buildCounts() {
+    var counts = new Array(DAYS);
+    var peakTop = Math.max(1.6e9 + 1, state.peak * 0.97);
+    var quiet = clamp(Math.round(DAYS * (1 - state.density / 100)), 0, DAYS - 1);
+    var isEmpty = new Uint8Array(DAYS);
+
+    for (var k = 0; k < quiet; k++) isEmpty[EMPTY_ORDER[k]] = 1;
+
+    for (var i = 0; i < DAYS; i++) {
+      if (i === PEAK_IDX) { counts[i] = Math.round(state.peak); continue; }
+      if (isEmpty[i]) { counts[i] = 0; continue; }
+
+      var d = baseDays[i];
+      var v;
+      if (d.b < 0.4) v = 100e6 + d.t * 300e6;
+      else if (d.b < 0.72) v = 400e6 + d.t * 500e6;
+      else if (d.b < 0.92) v = 900e6 + d.t * 700e6;
+      else v = 1.6e9 + d.t * (peakTop - 1.6e9);
+
+      counts[i] = Math.round(v);
+    }
+    return counts;
+  }
+
+  function buildWeekly(counts) {
+    var sums = new Array(COLS).fill(0);
+    for (var i = 0; i < DAYS; i++) sums[colOf(i)] += counts[i];
+    return sums;
+  }
+
+  function buildCumulative(counts) {
+    var raw = new Array(DAYS).fill(0);
+    var total = 0;
+    for (var i = 0; i < DAYS; i++) { total += counts[i]; raw[i] = total; }
+    var factor = total > 0 ? state.lifetime / total : 0;
+    return raw.map(function (v) { return v * factor; });
+  }
+
+  function levelForDaily(value) {
+    if (value <= 0) return 0;
+    if (value >= 1.6e9) return 4;
+    if (value >= 900e6) return 3;
+    if (value >= 400e6) return 2;
+    return 1;
+  }
+
+  /* ------------------------------ tooltip ------------------------------ */
+  var tip = el("tip");
+  var lastCell = null;
+
+  function placeTip(x, y) {
+    var pad = 8;
+    var w = tip.offsetWidth;
+    var h = tip.offsetHeight;
+    var below = y - h - 14 < pad;
+
+    tip.classList.toggle("below", below);
+    tip.style.left = clamp(x, w / 2 + pad, window.innerWidth - w / 2 - pad) + "px";
+    tip.style.top = (below ? y + 18 : y - 12) + "px";
+  }
+
+  function showTip(html, x, y) {
+    tip.innerHTML = html;
+    tip.classList.add("show");
+    placeTip(x, y);
+  }
+
+  function hideTip() {
+    tip.classList.remove("show");
+    lastCell = null;
+  }
+
+  /* ------------------------------- grid -------------------------------- */
+  var grid = el("grid");
+  var cells = [];
+
+  function buildGrid() {
+    for (var i = 0; i < COLS * ROWS; i++) {
+      var cell = document.createElement("div");
+      cell.className = "cell";
+      var day = i - OFFSET;
+      if (day >= 0 && day < DAYS) cell.dataset.day = String(day);
+      else cell.classList.add("blank");
+      grid.appendChild(cell);
+      cells.push(cell);
+    }
+
+    var months = el("months");
+    for (var m = 0; m < 12; m++) {
+      var d = new Date(YEAR, m, 1);
+      var idx = Math.round((d - new Date(YEAR, 0, 1)) / 86400000);
+      var col = Math.floor((idx + OFFSET) / ROWS);
+      var span = document.createElement("span");
+      span.className = "month";
+      span.textContent = d.toLocaleDateString("en-US", { month: "short" });
+      span.style.left = col * (CELL + GAP) + "px";
+      months.appendChild(span);
+    }
+  }
+
+  function paintGrid() {
+    for (var i = 0; i < DAYS; i++) {
+      var cell = cells[i + OFFSET];
+      if (!cell) continue;
+      cell.style.background = COLORS[levelForDaily(dailyCounts[i])];
+      cell.classList.toggle("peak", i === PEAK_IDX);
+    }
+  }
+
+  function dailyTipHTML(i) {
+    var day = baseDays[i];
+    var count = dailyCounts[i];
+    var title = fmtMDY.format(day.date);
+    var value = count > 0 ? nf.format(count) + " tokens" : "No activity";
+    var html = '<div class="t">' + title + '</div><div class="v">' + value + "</div>";
+    if (i === PEAK_IDX) html += '<div class="peak-note">Peak day</div>';
+    return html;
+  }
+
+  grid.addEventListener("mousemove", function (e) {
+    if (state.style !== "openai") return;
+    var cell = e.target.closest(".cell[data-day]");
+    if (!cell) { hideTip(); return; }
+    if (cell !== lastCell) {
+      lastCell = cell;
+      showTip(dailyTipHTML(Number(cell.dataset.day)), e.clientX, e.clientY);
+    } else {
+      placeTip(e.clientX, e.clientY);
+    }
+  });
+
+  grid.addEventListener("mouseleave", hideTip);
+
+  /* ------------------------------ avatars ------------------------------ */
+  function paintAvatar(boxId, imgId) {
+    var box = el(boxId);
+    var img = el(imgId);
+    if (!box || !img) return;
+
+    box.style.background = avatarColor();
+    box.querySelector(".avatar-initials").textContent = (state.initials || "").toUpperCase() || "\u2014";
+
+    if (state.avatar) {
+      if (img.getAttribute("src") !== state.avatar) img.src = state.avatar;
+      img.hidden = false;
+      img.style.setProperty("--az", String(state.avatarZoom));
+      img.style.setProperty("--ax", state.avatarX + "%");
+      img.style.setProperty("--ay", state.avatarY + "%");
+    } else {
+      img.hidden = true;
+      img.removeAttribute("src");
+    }
+  }
+
+  function renderProfile() {
+    el("name").textContent = state.name || "";
+    el("handle").textContent = state.handle || "";
+    paintAvatar("avatar", "avatarImg");
+    paintAvatar("badgeAvatar", "badgeAvatarImg");
+  }
+
+  function renderStats() {
+    el("s-lifetime").textContent = fmtShort(state.lifetime);
+
+    var peakStat = el("s-peak");
+    peakStat.textContent = peakExact ? nf.format(state.peak) : fmtShort(state.peak);
+    peakStat.classList.toggle("exact", peakExact);
+    peakStat.title = nf.format(state.peak) + " tokens";
+
+    el("s-longest").textContent = state.longest + (state.longest === 1 ? " day" : " days");
+    el("s-current").textContent = state.current + (state.current === 1 ? " day" : " days");
+  }
+
+  /* --------------------------- Claude render --------------------------- */
+  function currentShare() {
+    var c = state.claude;
+    var base = c[RANGE_KEY[c.range]];
+    return clamp(Math.round(base * MODEL_FACTOR[c.modelFilter]), 0, 100);
+  }
+
+  function rangeLabel(range) {
+    return range === "24h" ? "24h" : range === "7d" ? "7d" : "30d";
+  }
+
+  function renderClaude() {
+    var c = state.claude;
+
+    el("c-name").textContent = state.name || "";
+    el("c-handle").textContent = state.handle || "";
+
+    el("c-reset5").textContent = c.reset5;
+    el("c-pct5").textContent = pctText(c.limit5);
+    el("c-bar5").style.width = pctText(c.limit5);
+
+    el("c-resetWeek").textContent = c.resetWeek;
+    el("c-pctWeek").textContent = pctText(c.limitWeek);
+    el("c-barWeek").style.width = pctText(c.limitWeek);
+
+    el("c-cost").textContent = c.cost;
+    el("c-api").textContent = c.apiTime;
+    el("c-active").textContent = c.activeTime;
+    el("c-linesAdd").textContent = "+" + c.linesAdd;
+    el("c-linesRemove").textContent = "-" + c.linesRemove;
+    el("c-opus").textContent = pctText(c.opusShare);
+    el("c-cache").textContent = pctText(c.cacheHit);
+
+    el("c-model").textContent = c.model;
+    el("c-input").textContent = c.input;
+    el("c-output").textContent = c.output;
+    el("c-cacheRead").textContent = c.cacheRead;
+    el("c-cacheWrite").textContent = c.cacheWrite;
+    el("c-volume").textContent = fmtShort(state.lifetime);
+
+    el("c-contextSub").textContent =
+      "Last " + rangeLabel(c.range) + " · approximate, overlapping measures · this machine only, excludes claude.ai";
+    el("c-share").textContent = currentShare() + "%";
+
+    el("rangeSelect").value = c.range;
+    el("modelSelect").value = c.modelFilter;
+  }
+
+  /* ------------------------------- charts ------------------------------ */
+  function chartWidth(id) {
+    var box = el(id);
+    return box ? Math.round(box.clientWidth) : 0;
+  }
+
+  function monthTicks() {
+    var out = [];
+    for (var m = 0; m < 12; m++) {
+      var d = new Date(YEAR, m, 1);
+      var idx = Math.round((d - new Date(YEAR, 0, 1)) / 86400000);
+      out.push({ col: Math.floor((idx + OFFSET) / ROWS), label: d.toLocaleDateString("en-US", { month: "short" }) });
+    }
+    return out;
+  }
+
+  function renderWeekly() {
+    var box = el("chart-weekly");
+    var W = chartWidth("chart-weekly");
+    if (!W) return;
+
+    var H = 250, padL = 48, padR = 12, padT = 16, padB = 30;
+    var plotW = W - padL - padR;
+    var plotH = H - padT - padB;
+    var baseline = padT + plotH;
+    var max = Math.max.apply(null, weeklySums.concat([1]));
+    var gap = 2;
+    var barW = Math.max(2, (plotW - gap * (COLS - 1)) / COLS);
+
+    var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" role="presentation">'];
+
+    [0, 0.5, 1].forEach(function (t) {
+      var y = baseline - plotH * t;
+      parts.push('<line class="gridline' + (t === 0 ? " baseline" : "") + '" x1="' + padL + '" x2="' + (padL + plotW) + '" y1="' + y + '" y2="' + y + '"/>');
+      parts.push('<text class="axis-label" x="' + (padL - 8) + '" y="' + (y + 3.5) + '" text-anchor="end">' + (t === 0 ? "0" : fmtShort(max * t)) + "</text>");
+    });
+
+    weeklySums.forEach(function (v, i) {
+      if (v <= 0) return;
+      var h = Math.max(2, (v / max) * plotH);
+      var x = padL + i * (barW + gap);
+      parts.push('<rect class="bar" x="' + x.toFixed(2) + '" y="' + (baseline - h).toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="2.5"/>');
+    });
+
+    monthTicks().forEach(function (m) {
+      var x = padL + (m.col + 0.5) * (barW + gap);
+      parts.push('<text class="axis-label" x="' + x.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + m.label + "</text>");
+    });
+
+    parts.push("</svg>");
+    box.innerHTML = parts.join("");
+
+    var svg = box.querySelector("svg");
+    svg.addEventListener("mousemove", function (e) {
+      var rect = svg.getBoundingClientRect();
+      var x = (e.clientX - rect.left) * (W / rect.width);
+      var idx = Math.floor((x - padL) / (barW + gap));
+
+      if (idx < 0 || idx >= COLS || !weeklySums[idx]) { hideTip(); return; }
+
+      var range = fmtMD.format(colMonday(idx)) + " \u2013 " + fmtMDY.format(colSunday(idx));
+      var html = '<div class="t">' + range + '</div><div class="v">' + nf.format(Math.round(weeklySums[idx])) + " tokens</div>";
+      showTip(html, e.clientX, e.clientY);
+    });
+    svg.addEventListener("mouseleave", hideTip);
+  }
+
+  function renderCumulative() {
+    var box = el("chart-cumulative");
+    var W = chartWidth("chart-cumulative");
+    if (!W) return;
+
+    var H = 250, padL = 48, padR = 12, padT = 16, padB = 30;
+    var plotW = W - padL - padR;
+    var plotH = H - padT - padB;
+    var baseline = padT + plotH;
+    var max = Math.max(state.lifetime, 1);
+
+    var pts = cumulativeSeries.map(function (v, i) {
+      return [padL + (i / (DAYS - 1)) * plotW, baseline - Math.min(1, v / max) * plotH];
+    });
+
+    var line = "M" + pts.map(function (p) { return p[0].toFixed(2) + " " + p[1].toFixed(2); }).join("L");
+    var area = line + "L" + (padL + plotW).toFixed(2) + " " + baseline + "L" + padL + " " + baseline + "Z";
+
+    var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" role="presentation">'];
+    parts.push('<defs><linearGradient id="cumGradient" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="#3B82F6" stop-opacity="0.32"/>' +
+      '<stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>' +
+      "</linearGradient></defs>");
+
+    [0, 0.5, 1].forEach(function (t) {
+      var y = baseline - plotH * t;
+      parts.push('<line class="gridline' + (t === 0 ? " baseline" : "") + '" x1="' + padL + '" x2="' + (padL + plotW) + '" y1="' + y + '" y2="' + y + '"/>');
+      parts.push('<text class="axis-label" x="' + (padL - 8) + '" y="' + (y + 3.5) + '" text-anchor="end">' + (t === 0 ? "0" : fmtShort(max * t)) + "</text>");
+    });
+
+    parts.push('<path class="area" d="' + area + '"/>');
+    parts.push('<path class="line" d="' + line + '"/>');
+    parts.push('<g class="hover-group"><line class="hover-line" y1="' + padT + '" y2="' + baseline + '"/><circle class="dot" r="3.5"/></g>');
+    parts.push('<rect class="hit" x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + plotH + '"/>');
+
+    monthTicks().forEach(function (m) {
+      var x = padL + (m.col / (COLS - 1)) * plotW;
+      parts.push('<text class="axis-label" x="' + x.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + m.label + "</text>");
+    });
+
+    parts.push("</svg>");
+    box.innerHTML = parts.join("");
+
+    var svg = box.querySelector("svg");
+    var group = svg.querySelector(".hover-group");
+    var hoverLine = svg.querySelector(".hover-line");
+    var dot = svg.querySelector(".dot");
+
+    svg.addEventListener("mousemove", function (e) {
+      var rect = svg.getBoundingClientRect();
+      var x = (e.clientX - rect.left) * (W / rect.width);
+      var i = clamp(Math.round(((x - padL) / plotW) * (DAYS - 1)), 0, DAYS - 1);
+
+      var p = pts[i];
+      hoverLine.setAttribute("x1", p[0].toFixed(2));
+      hoverLine.setAttribute("x2", p[0].toFixed(2));
+      dot.setAttribute("cx", p[0].toFixed(2));
+      dot.setAttribute("cy", p[1].toFixed(2));
+      group.classList.add("on");
+
+      var html = '<div class="t">Through ' + fmtMDY.format(baseDays[i].date) + '</div><div class="v">' +
+        nf.format(Math.round(cumulativeSeries[i])) + " tokens</div>";
+      showTip(html, e.clientX, e.clientY);
+    });
+
+    svg.addEventListener("mouseleave", function () {
+      group.classList.remove("on");
+      hideTip();
+    });
+  }
+
+  function renderCharts() {
+    if (state.style !== "openai") return;
+    if (state.view === "weekly") renderWeekly();
+    else if (state.view === "cumulative") renderCumulative();
+  }
+
+  /* -------------------------------- style ------------------------------- */
+  function applyStyle() {
+    document.body.dataset.style = state.style;
+    el("view-openai").hidden = state.style !== "openai";
+    el("view-claude").hidden = state.style !== "claude";
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-style-btn]"), function (btn) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.styleBtn === state.style));
+    });
+
+    hideTip();
+
+    if (state.style === "openai") renderCharts();
+    save();
+  }
+
+  function setStyle(next) {
+    if (STYLES.indexOf(next) === -1) return;
+    state.style = next;
+    applyStyle();
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-style-btn]"), function (btn) {
+    btn.addEventListener("click", function () { setStyle(btn.dataset.styleBtn); });
+  });
+
+  /* -------------------------------- view -------------------------------- */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll(".tab"));
+
+  var PANELS = { daily: "panel-daily", weekly: "panel-weekly", cumulative: "panel-cumulative" };
+
+  function applyView() {
+    tabs.forEach(function (btn) {
+      var active = btn.dataset.view === state.view;
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
+    });
+
+    Object.keys(PANELS).forEach(function (key) {
+      var panel = el(PANELS[key]);
+      if (panel) panel.hidden = key !== state.view;
+    });
+  }
+
+  function setView(next) {
+    if (VIEWS.indexOf(next) === -1) next = "daily";
+    state.view = next;
+    applyView();
+    hideTip();
+    renderCharts();
+    save();
+  }
+
+  tabs.forEach(function (btn) {
+    btn.addEventListener("click", function () { setView(btn.dataset.view); });
+    btn.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      var i = VIEWS.indexOf(state.view);
+      var next = VIEWS[(i + (e.key === "ArrowRight" ? 1 : VIEWS.length - 1)) % VIEWS.length];
+      setView(next);
+      var active = tabs.filter(function (b) { return b.dataset.view === next; })[0];
+      if (active) active.focus();
+    });
+  });
+
+  /* ------------------------------ rendering ----------------------------- */
+  var peakExact = false;
+
+  function render() {
+    renderProfile();
+    renderStats();
+    renderClaude();
+
+    dailyCounts = buildCounts();
+    weeklySums = buildWeekly(dailyCounts);
+    cumulativeSeries = buildCumulative(dailyCounts);
+
+    paintGrid();
+    renderCharts();
+    save();
+  }
+
+  /* --------------------------- peak exact toggle ------------------------ */
+  var peakStat = el("s-peak");
+
+  function togglePeak() {
+    peakExact = !peakExact;
+    renderStats();
+  }
+
+  peakStat.addEventListener("click", togglePeak);
+  peakStat.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      togglePeak();
+    }
+  });
+
+  /* ------------------------------ clipboard ----------------------------- */
+  function legacyCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    area.remove();
+    return ok;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () {
+        return legacyCopy(text) ? null : Promise.reject(new Error("copy failed"));
+      });
+    }
+    return legacyCopy(text) ? Promise.resolve() : Promise.reject(new Error("copy failed"));
+  }
+
+  function usageSummary() {
+    var c = state.claude;
+    return [
+      "Claude usage — " + state.name + " · " + state.handle,
+      "",
+      "5-hour limit: " + pctText(c.limit5) + " (" + c.reset5 + ")",
+      "Weekly · all models: " + pctText(c.limitWeek) + " (" + c.resetWeek + ")",
+      "",
+      "This session",
+      "Cost " + c.cost + " | API " + c.apiTime + " | Active " + c.activeTime,
+      "Lines +" + c.linesAdd + " / -" + c.linesRemove + " | Opus " + pctText(c.opusShare) + " | Cache hit " + pctText(c.cacheHit),
+      "",
+      "Breakdown (" + c.model + ")",
+      "Input " + c.input,
+      "Output " + c.output,
+      "Cache read " + c.cacheRead,
+      "Cache write " + c.cacheWrite,
+      "30d volume " + fmtShort(state.lifetime),
+      "",
+      currentShare() + "% ran above 150k context (" + c.range + " · " + c.modelFilter + ")"
+    ].join("\n");
+  }
+
+  /* ----------------------------- customizer ----------------------------- */
+  var scrim = el("scrim");
+  var drawer = el("drawer");
+  var lastFocus = null;
+
+  var nameInput = el("fName");
+  var handleInput = el("fHandle");
+  var initialsInput = el("fInitials");
+  var colorInput = el("fColor");
+  var peakInput = el("fPeak");
+  var lifetimeInput = el("fLifetime");
+  var longestInput = el("fLongest");
+  var currentInput = el("fCurrent");
+  var densityInput = el("fDensity");
+  var avatarFile = el("fAvatarFile");
+  var avatarZoomInput = el("fAvatarZoom");
+  var avatarXInput = el("fAvatarX");
+  var avatarYInput = el("fAvatarY");
+  var statusLine = el("status");
+
+  var modelInput = el("fModel");
+  var reset5Input = el("fReset5");
+  var resetWeekInput = el("fResetWeek");
+  var costInput = el("fCost");
+  var apiInput = el("fApi");
+  var activeInput = el("fActive");
+  var inputInput = el("fInput");
+  var outputInput = el("fOutput");
+  var cacheReadInput = el("fCacheRead");
+  var cacheWriteInput = el("fCacheWrite");
+  var limit5Input = el("fLimit5");
+  var limitWeekInput = el("fLimitWeek");
+  var cacheHitInput = el("fCacheHit");
+  var opusShareInput = el("fOpusShare");
+  var linesAddInput = el("fLinesAdd");
+  var linesRemoveInput = el("fLinesRemove");
+  var share24Input = el("fShare24");
+  var share7Input = el("fShare7");
+  var share30Input = el("fShare30");
+
+  function setStatus(message) {
+    statusLine.textContent = message;
+    clearTimeout(setStatus.timer);
+    setStatus.timer = setTimeout(function () { statusLine.textContent = ""; }, 2600);
+  }
+
+  function syncFields() {
+    var c = state.claude;
+
+    nameInput.value = state.name;
+    handleInput.value = state.handle;
+    initialsInput.value = state.initials;
+    peakInput.value = fmtShort(state.peak);
+    lifetimeInput.value = fmtShort(state.lifetime);
+    longestInput.value = state.longest;
+    currentInput.value = state.current;
+    densityInput.value = state.density;
+    el("densityVal").textContent = state.density + "%";
+    el("peakHint").textContent = nf.format(state.peak) + " tokens";
+    el("lifetimeHint").textContent = nf.format(state.lifetime) + " tokens";
+
+    colorInput.value = avatarColor();
+    colorInput.title = state.color ? "Custom color" : "Automatic color";
+
+    avatarZoomInput.value = state.avatarZoom;
+    avatarXInput.value = state.avatarX;
+    avatarYInput.value = state.avatarY;
+    el("avatarZoomVal").textContent = Math.round(state.avatarZoom * 100) + "%";
+    el("avatarXVal").textContent = state.avatarX + "%";
+    el("avatarYVal").textContent = state.avatarY + "%";
+    el("frameControls").hidden = !state.avatar;
+    el("avatarHint").textContent = state.avatar
+      ? "Image set. Drag the sliders to reframe it."
+      : "JPG or PNG. Stored on this device only.";
+
+    modelInput.value = c.model;
+    reset5Input.value = c.reset5;
+    resetWeekInput.value = c.resetWeek;
+    limit5Input.value = c.limit5;
+    limitWeekInput.value = c.limitWeek;
+    costInput.value = c.cost;
+    apiInput.value = c.apiTime;
+    activeInput.value = c.activeTime;
+    linesAddInput.value = c.linesAdd;
+    linesRemoveInput.value = c.linesRemove;
+    opusShareInput.value = c.opusShare;
+    cacheHitInput.value = c.cacheHit;
+    inputInput.value = c.input;
+    outputInput.value = c.output;
+    cacheReadInput.value = c.cacheRead;
+    cacheWriteInput.value = c.cacheWrite;
+    share24Input.value = c.share24;
+    share7Input.value = c.share7;
+    share30Input.value = c.share30;
+  }
+
+  /* profile fields */
+  nameInput.addEventListener("input", function () {
+    state.name = nameInput.value;
+    if (initialsAuto) {
+      state.initials = deriveInitials(state.name);
+      initialsInput.value = state.initials;
+    }
+    render();
+    if (!state.color) colorInput.value = avatarColor();
+  });
+
+  handleInput.addEventListener("input", function () {
+    state.handle = handleInput.value;
+    render();
+  });
+
+  initialsInput.addEventListener("input", function () {
+    initialsAuto = false;
+    state.initials = initialsInput.value.slice(0, 3);
+    render();
+    if (!state.color) colorInput.value = avatarColor();
+  });
+
+  colorInput.addEventListener("input", function () {
+    state.color = colorInput.value.toUpperCase();
+    colorInput.title = "Custom color";
+    renderProfile();
+    save();
+  });
+
+  el("colorAuto").addEventListener("click", function () {
+    state.color = "";
+    renderProfile();
+    colorInput.value = avatarColor();
+    colorInput.title = "Automatic color";
+    save();
+  });
+
+  peakInput.addEventListener("input", function () {
+    var v = parseTokens(peakInput.value);
+    if (v && v >= 1e6) {
+      state.peak = v;
+      el("peakHint").textContent = nf.format(v) + " tokens";
+      render();
+    }
+  });
+
+  lifetimeInput.addEventListener("input", function () {
+    var v = parseTokens(lifetimeInput.value);
+    if (v !== null && v >= 1e6) {
+      state.lifetime = v;
+      el("lifetimeHint").textContent = nf.format(v) + " tokens";
+      render();
+    }
+  });
+
+  function bindInt(input, key) {
+    input.addEventListener("input", function () {
+      var n = toInt(input.value);
+      if (n !== null) {
+        state[key] = n;
+        render();
+      }
+    });
+  }
+
+  bindInt(longestInput, "longest");
+  bindInt(currentInput, "current");
+
+  densityInput.addEventListener("input", function () {
+    state.density = clamp(Number(densityInput.value) || DEFAULTS.density, 50, 100);
+    el("densityVal").textContent = state.density + "%";
+    render();
+  });
+
+  /* avatar image */
+  function loadAvatarFile(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { setStatus("Choose an image file."); return; }
+    if (file.size > 8 * 1024 * 1024) { setStatus("Image is larger than 8 MB."); return; }
+
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var size = 256;
+        var canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        var ctx = canvas.getContext("2d");
+        var scale = Math.max(size / img.width, size / img.height);
+        var w = img.width * scale;
+        var h = img.height * scale;
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+
+        state.avatar = canvas.toDataURL("image/jpeg", 0.86);
+        state.avatarZoom = 1;
+        state.avatarX = 0;
+        state.avatarY = 0;
+        syncFields();
+        render();
+        setStatus("Image added.");
+      };
+      img.onerror = function () { setStatus("Could not read that image."); };
+      img.src = String(reader.result);
+    };
+    reader.onerror = function () { setStatus("Could not read that file."); };
+    reader.readAsDataURL(file);
+  }
+
+  avatarFile.addEventListener("change", function () {
+    loadAvatarFile(avatarFile.files && avatarFile.files[0]);
+    avatarFile.value = "";
+  });
+
+  el("removeAvatar").addEventListener("click", function () {
+    state.avatar = "";
+    state.avatarZoom = 1;
+    state.avatarX = 0;
+    state.avatarY = 0;
+    syncFields();
+    render();
+    setStatus("Image removed.");
+  });
+
+  avatarZoomInput.addEventListener("input", function () {
+    state.avatarZoom = clamp(Number(avatarZoomInput.value) || 1, 1, 2.5);
+    el("avatarZoomVal").textContent = Math.round(state.avatarZoom * 100) + "%";
+    renderProfile();
+    save();
+  });
+
+  avatarXInput.addEventListener("input", function () {
+    state.avatarX = clamp(Number(avatarXInput.value) || 0, -50, 50);
+    el("avatarXVal").textContent = state.avatarX + "%";
+    renderProfile();
+    save();
+  });
+
+  avatarYInput.addEventListener("input", function () {
+    state.avatarY = clamp(Number(avatarYInput.value) || 0, -50, 50);
+    el("avatarYVal").textContent = state.avatarY + "%";
+    renderProfile();
+    save();
+  });
+
+  /* Claude fields */
+  function bindClaudeText(input, key) {
+    input.addEventListener("input", function () {
+      state.claude[key] = input.value;
+      render();
+    });
+  }
+
+  function bindClaudePct(input, key) {
+    input.addEventListener("input", function () {
+      var n = toInt(input.value);
+      if (n === null) return;
+      state.claude[key] = clamp(n, 0, 100);
+      render();
+    });
+  }
+
+  function bindClaudeInt(input, key) {
+    input.addEventListener("input", function () {
+      var n = toInt(input.value);
+      if (n === null) return;
+      state.claude[key] = n;
+      render();
+    });
+  }
+
+  bindClaudeText(modelInput, "model");
+  bindClaudeText(reset5Input, "reset5");
+  bindClaudeText(resetWeekInput, "resetWeek");
+  bindClaudeText(costInput, "cost");
+  bindClaudeText(apiInput, "apiTime");
+  bindClaudeText(activeInput, "activeTime");
+  bindClaudeText(inputInput, "input");
+  bindClaudeText(outputInput, "output");
+  bindClaudeText(cacheReadInput, "cacheRead");
+  bindClaudeText(cacheWriteInput, "cacheWrite");
+
+  bindClaudePct(limit5Input, "limit5");
+  bindClaudePct(limitWeekInput, "limitWeek");
+  bindClaudePct(opusShareInput, "opusShare");
+  bindClaudePct(cacheHitInput, "cacheHit");
+  bindClaudePct(share24Input, "share24");
+  bindClaudePct(share7Input, "share7");
+  bindClaudePct(share30Input, "share30");
+
+  bindClaudeInt(linesAddInput, "linesAdd");
+  bindClaudeInt(linesRemoveInput, "linesRemove");
+
+  el("rangeSelect").addEventListener("change", function () {
+    state.claude.range = RANGES.indexOf(this.value) === -1 ? "24h" : this.value;
+    renderClaude();
+    save();
+  });
+
+  el("modelSelect").addEventListener("change", function () {
+    state.claude.modelFilter = FILTERS.indexOf(this.value) === -1 ? "All" : this.value;
+    renderClaude();
+    save();
+  });
+
+  el("copyStats").addEventListener("click", function () {
+    copyText(usageSummary()).then(function () {
+      setStatus("Usage summary copied.");
+    }, function () {
+      setStatus("Copy failed. Your browser blocked it.");
+    });
+  });
+
+  /* drawer */
+  var drawerTabs = [el("dtab-profile"), el("dtab-claude")];
+
+  function showDrawerTab(id) {
+    drawerTabs.forEach(function (btn) {
+      var active = btn.id === id;
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      el(btn.getAttribute("aria-controls")).hidden = !active;
+    });
+  }
+
+  drawerTabs.forEach(function (btn) {
+    btn.addEventListener("click", function () { showDrawerTab(btn.id); });
+    btn.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      var next = btn.id === "dtab-profile" ? "dtab-claude" : "dtab-profile";
+      showDrawerTab(next);
+      el(next).focus();
+    });
+  });
+
+  function openDrawer() {
+    lastFocus = document.activeElement;
+    hideTip();
+    showDrawerTab(state.style === "claude" ? "dtab-claude" : "dtab-profile");
+    scrim.removeAttribute("inert");
+    drawer.removeAttribute("inert");
+    scrim.classList.add("open");
+    drawer.classList.add("open");
+    el("gear").setAttribute("aria-expanded", "true");
+
+    var target = state.style === "claude" ? modelInput : nameInput;
+    target.focus();
+    if (target.select) target.select();
+  }
+
+  function closeDrawer() {
+    var back = (lastFocus && lastFocus.focus && lastFocus !== document.body) ? lastFocus : el("gear");
+    back.focus();
+    scrim.classList.remove("open");
+    drawer.classList.remove("open");
+    scrim.setAttribute("inert", "");
+    drawer.setAttribute("inert", "");
+    el("gear").setAttribute("aria-expanded", "false");
+  }
+
+  el("gear").addEventListener("click", openDrawer);
+  el("closeBtn").addEventListener("click", closeDrawer);
+  el("doneBtn").addEventListener("click", closeDrawer);
+  scrim.addEventListener("mousedown", closeDrawer);
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && drawer.classList.contains("open")) closeDrawer();
+  });
+
+  el("resetBtn").addEventListener("click", function () {
+    state = sanitize({});
+    initialsAuto = true;
+    peakExact = false;
+    showDrawerTab("dtab-profile");
+    syncFields();
+    applyView();
+    applyStyle();
+    render();
+    setStatus("Defaults restored.");
+  });
+
+  /* ------------------------------ PNG export ---------------------------- */
+  function roundRect(ctx, x, y, w, h, r) {
+    var rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function strokeLine(ctx, x1, y1, x2, y2, color) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  function drawAvatar(ctx, cx, cy, r) {
+    var initials = (state.initials || "").toUpperCase() || "\u2014";
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.clip();
+    ctx.fillStyle = avatarColor();
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+    var img = el("avatarImg");
+    if (state.avatar && img && img.complete && img.naturalWidth) {
+      var s = ((r * 2) / Math.min(img.naturalWidth, img.naturalHeight)) * state.avatarZoom;
+      var w = img.naturalWidth * s;
+      var h = img.naturalHeight * s;
+      var dx = cx - w / 2 + (state.avatarX / 100) * r;
+      var dy = cy - h / 2 + (state.avatarY / 100) * r;
+      ctx.drawImage(img, dx, dy, w, h);
+    } else {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "500 " + Math.round(r * 0.64) + "px " + EXPORT_FONT;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(initials, cx, cy + 1);
+    }
+    ctx.restore();
+  }
+
+  function exportOpenAIPNG() {
+    var W = 900;
+    var H = 530;
+    var scale = 2;
+
+    var canvas = document.createElement("canvas");
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    var ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = "middle";
+
+    var cx = W / 2;
+    drawAvatar(ctx, cx, 100, 44);
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.textAlign = "center";
+    ctx.font = "600 20px " + EXPORT_FONT;
+    ctx.fillText(state.name || "", cx, 186, 620);
+    ctx.font = "400 14px " + EXPORT_FONT;
+    ctx.fillStyle = "#8E8E93";
+    ctx.fillText(state.handle || "", cx, 210, 620);
+
+    var pillX = 70, pillY = 240, pillW = 760, pillH = 78;
+    roundRect(ctx, pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1, 16);
+    ctx.strokeStyle = "#262626";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    var stats = [
+      { value: fmtShort(state.lifetime), label: "Lifetime tokens" },
+      { value: fmtShort(state.peak), label: "Peak tokens" },
+      { value: state.longest + (state.longest === 1 ? " day" : " days"), label: "Longest streak" },
+      { value: state.current + (state.current === 1 ? " day" : " days"), label: "Current streak" }
+    ];
+
+    var colW = pillW / stats.length;
+    stats.forEach(function (s, i) {
+      var center = pillX + colW * i + colW / 2;
+      if (i > 0) strokeLine(ctx, pillX + colW * i, pillY, pillX + colW * i, pillY + pillH, "#1F1F1F");
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "500 16px " + EXPORT_FONT;
+      ctx.fillText(s.value, center, pillY + 30, colW - 16);
+      ctx.fillStyle = "#8E8E93";
+      ctx.font = "400 13px " + EXPORT_FONT;
+      ctx.fillText(s.label, center, pillY + 53, colW - 16);
+    });
+
+    var gridW = COLS * CELL + (COLS - 1) * GAP;
+    var gridX = Math.round((W - gridW) / 2);
+    var gridY = 382;
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "600 16px " + EXPORT_FONT;
+    ctx.fillText("Token activity", gridX, 362);
+
+    for (var i = 0; i < COLS * ROWS; i++) {
+      var day = i - OFFSET;
+      if (day < 0 || day >= DAYS) continue;
+      var col = Math.floor(i / ROWS);
+      var row = i % ROWS;
+      var x = gridX + col * (CELL + GAP);
+      var y = gridY + row * (CELL + GAP);
+
+      roundRect(ctx, x, y, CELL, CELL, 3);
+      ctx.fillStyle = COLORS[levelForDaily(dailyCounts[day])];
+      ctx.fill();
+
+      if (day === PEAK_IDX) {
+        ctx.save();
+        ctx.shadowColor = "rgba(37,99,235,0.65)";
+        ctx.shadowBlur = 8;
+        roundRect(ctx, x + 0.5, y + 0.5, CELL - 1, CELL - 1, 3);
+        ctx.strokeStyle = "rgba(96,165,250,0.75)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    ctx.font = "400 11px " + EXPORT_FONT;
+    ctx.fillStyle = "#8E8E93";
+    for (var m = 0; m < 12; m++) {
+      var d = new Date(YEAR, m, 1);
+      var idx = Math.round((d - new Date(YEAR, 0, 1)) / 86400000);
+      var mCol = Math.floor((idx + OFFSET) / ROWS);
+      ctx.fillText(d.toLocaleDateString("en-US", { month: "short" }), gridX + mCol * (CELL + GAP), gridY + ROWS * (CELL + GAP) + 12);
+    }
+
+    return canvas;
+  }
+
+  function drawLimitCard(ctx, x, y, w, label, reset, pct, color, fraction) {
+    roundRect(ctx, x, y, w, 76, 12);
+    ctx.fillStyle = "#232322";
+    ctx.fill();
+    ctx.strokeStyle = "#2E2E2C";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#E7E7E4";
+    ctx.font = "400 13px " + EXPORT_FONT;
+    ctx.fillText(label, x + 16, y + 27, w - 190);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#F5F5F4";
+    ctx.font = "600 13px " + EXPORT_FONT;
+    ctx.fillText(pct, x + w - 16, y + 27);
+    var pctW = ctx.measureText(pct).width;
+
+    ctx.fillStyle = "#9CA3AF";
+    ctx.font = "400 11.5px " + EXPORT_FONT;
+    ctx.fillText(reset, x + w - 16 - pctW - 10, y + 27, w - 210);
+
+    roundRect(ctx, x + 16, y + 46, w - 32, 8, 4);
+    ctx.fillStyle = "#2D2D2B";
+    ctx.fill();
+
+    var fillW = (w - 32) * clamp(fraction, 0, 1);
+    if (fillW > 0) {
+      roundRect(ctx, x + 16, y + 46, Math.max(fillW, 8), 8, 4);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  }
+
+  function drawPill(ctx, rightX, centerY, text) {
+    ctx.font = "400 11.5px " + EXPORT_FONT;
+    var textW = ctx.measureText(text).width;
+    var w = textW + 34;
+    var h = 24;
+    var x = rightX - w;
+
+    roundRect(ctx, x, centerY - h / 2, w, h, h / 2);
+    ctx.fillStyle = "#232322";
+    ctx.fill();
+    ctx.strokeStyle = "#2E2E2C";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = "#D6D6D2";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x + 11, centerY + 1);
+
+    ctx.fillStyle = "#9CA3AF";
+    ctx.font = "400 11px " + EXPORT_FONT;
+    ctx.fillText("\u2304", x + w - 15, centerY);
+
+    return w;
+  }
+
+  function exportClaudePNG() {
+    var c = state.claude;
+    var W = 900;
+    var H = 568;
+    var scale = 2;
+
+    var canvas = document.createElement("canvas");
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    var ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = "#141413";
+    ctx.fillRect(0, 0, W, H);
+
+    var card = { x: 24, y: 20, w: 852, h: 528 };
+    roundRect(ctx, card.x + 0.5, card.y + 0.5, card.w - 1, card.h - 1, 16);
+    ctx.fillStyle = "#1E1E1D";
+    ctx.fill();
+    ctx.strokeStyle = "#2E2E2C";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    var x = 52;
+    var right = 848;
+    var innerW = right - x;
+
+    /* header */
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#F5F5F4";
+    ctx.font = "600 20px " + EXPORT_FONT;
+    ctx.fillText("Usage", x, 62);
+    var titleW = ctx.measureText("Usage").width;
+
+    var badgeText = (state.name || "") + " \u00b7 " + (state.handle || "");
+    ctx.font = "400 12px " + EXPORT_FONT;
+    var badgeX = x + titleW + 16;
+    var badgeW = Math.min(innerW - (badgeX - x) - 44, ctx.measureText(badgeText).width + 44);
+    roundRect(ctx, badgeX, 46, badgeW, 26, 13);
+    ctx.fillStyle = "#232322";
+    ctx.fill();
+    ctx.strokeStyle = "#2E2E2C";
+    ctx.stroke();
+
+    drawAvatar(ctx, badgeX + 14, 59, 9);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(badgeX + 26, 46, badgeW - 32, 26);
+    ctx.clip();
+    ctx.fillStyle = "#D6D6D2";
+    ctx.font = "400 12px " + EXPORT_FONT;
+    ctx.textBaseline = "middle";
+    ctx.fillText(badgeText, badgeX + 26, 60);
+    ctx.restore();
+
+    strokeLine(ctx, x, 84, right, 84, "#2A2A28");
+
+    /* limit cards */
+    var gap = 16;
+    var cardW = (innerW - gap) / 2;
+    drawLimitCard(ctx, x, 100, cardW, "5-hour limit", c.reset5, pctText(c.limit5), "#DC2626", c.limit5 / 100);
+    drawLimitCard(ctx, x + cardW + gap, 100, cardW, "Weekly \u00b7 all models", c.resetWeek, pctText(c.limitWeek), "#3B82F6", c.limitWeek / 100);
+
+    /* split */
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#F5F5F4";
+    ctx.font = "600 13px " + EXPORT_FONT;
+    ctx.fillText("This session", x, 204);
+    ctx.fillText("Breakdown", 520, 204);
+
+    ctx.font = "400 10.5px " + EXPORT_FONT;
+    var modelTextW = Math.min(ctx.measureText(c.model).width, 150);
+    var tagW = modelTextW + 16;
+    roundRect(ctx, right - tagW, 188, tagW, 21, 6);
+    ctx.fillStyle = "#232322";
+    ctx.fill();
+    ctx.strokeStyle = "#2E2E2C";
+    ctx.stroke();
+    ctx.fillStyle = "#B4B4AE";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(c.model, right - tagW / 2, 199, tagW - 12);
+
+    /* session metadata: 3 x 2 */
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    var metaX = [x, x + 146, x + 292];
+    var labels = [["Cost", "API", "Active"], ["Lines", "Opus", "Cache hit"]];
+
+    [0, 1].forEach(function (row) {
+      var labelY = row === 0 ? 236 : 288;
+      var valueY = labelY + 18;
+      labels[row].forEach(function (label, i) {
+        ctx.fillStyle = "#8B8B86";
+        ctx.font = "400 10.5px " + EXPORT_FONT;
+        ctx.fillText(label.toUpperCase(), metaX[i], labelY);
+        ctx.fillStyle = "#F5F5F4";
+        ctx.font = "400 13px " + MONO_FONT;
+        if (label === "Lines") {
+          ctx.fillStyle = "#4ADE80";
+          ctx.fillText("+" + c.linesAdd, metaX[i], valueY);
+          var plusW = ctx.measureText("+" + c.linesAdd).width;
+          ctx.fillStyle = "#F87171";
+          ctx.fillText("-" + c.linesRemove, metaX[i] + plusW + 8, valueY);
+        } else if (label === "Cost") {
+          ctx.fillText(c.cost, metaX[i], valueY);
+        } else if (label === "API") {
+          ctx.fillText(c.apiTime, metaX[i], valueY);
+        } else if (label === "Active") {
+          ctx.fillText(c.activeTime, metaX[i], valueY);
+        } else if (label === "Opus") {
+          ctx.fillText(pctText(c.opusShare), metaX[i], valueY);
+        } else if (label === "Cache hit") {
+          ctx.fillText(pctText(c.cacheHit), metaX[i], valueY);
+        }
+      });
+    });
+
+    /* breakdown rows */
+    var rows = [
+      ["Input", c.input],
+      ["Output", c.output],
+      ["Cache read", c.cacheRead],
+      ["Cache write", c.cacheWrite]
+    ];
+
+    rows.forEach(function (row, i) {
+      var y = 234 + i * 30;
+      if (i > 0) strokeLine(ctx, 520, y - 22, right, y - 22, "#2A2A28");
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = "#9CA3AF";
+      ctx.font = "400 12.5px " + EXPORT_FONT;
+      ctx.fillText(row[0], 520, y);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#F5F5F4";
+      ctx.font = "400 12.5px " + MONO_FONT;
+      ctx.fillText(row[1], right, y, 200);
+    });
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#6F6F6B";
+    ctx.font = "400 10.5px " + EXPORT_FONT;
+    ctx.fillText("30d volume \u00b7 " + fmtShort(state.lifetime), 520, 352);
+
+    /* context */
+    strokeLine(ctx, x, 372, right, 372, "#2A2A28");
+
+    ctx.fillStyle = "#F5F5F4";
+    ctx.font = "600 13px " + EXPORT_FONT;
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText("What's using your limits?", x, 398);
+
+    ctx.font = "400 11.5px " + EXPORT_FONT;
+    var modelPillW = ctx.measureText(c.modelFilter).width + 34;
+    drawPill(ctx, right, 390, c.modelFilter);
+    drawPill(ctx, right - modelPillW - 8, 390, rangeLabel(c.range));
+
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#9CA3AF";
+    ctx.font = "400 11.5px " + EXPORT_FONT;
+    ctx.fillText("Last " + rangeLabel(c.range) + " \u00b7 approximate, overlapping measures \u00b7 this machine only, excludes claude.ai", x, 424);
+
+    ctx.font = "600 12.5px " + EXPORT_FONT;
+    ctx.fillStyle = "#F5F5F4";
+    var shareText = currentShare() + "%";
+    ctx.fillText(shareText, x, 450);
+    var shareW = ctx.measureText(shareText).width;
+
+    ctx.font = "400 12.5px " + EXPORT_FONT;
+    ctx.fillStyle = "#D6D6D2";
+    var rest = "ran above 150k context";
+    ctx.fillText(rest, x + shareW + 6, 450);
+    var restW = ctx.measureText(rest).width;
+    ctx.beginPath();
+    ctx.setLineDash([2, 2]);
+    ctx.strokeStyle = "#9CA3AF";
+    ctx.lineWidth = 1;
+    ctx.moveTo(x + shareW + 6, 454.5);
+    ctx.lineTo(x + shareW + 6 + restW, 454.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    /* tip */
+    strokeLine(ctx, x, 476, right, 476, "#2A2A28");
+    ctx.fillStyle = "#F5F5F4";
+    ctx.font = "600 12px " + EXPORT_FONT;
+    ctx.fillText("Tip", x, 498);
+    ctx.fillStyle = "#9CA3AF";
+    ctx.font = "400 11.5px " + EXPORT_FONT;
+    ctx.fillText("Longer sessions are more expensive even when cached. /compact mid-task, /clear when switching to new tasks.", x, 518, innerW);
+
+    return canvas;
+  }
+
+  function exportPNG() {
+    return state.style === "claude" ? exportClaudePNG() : exportOpenAIPNG();
+  }
+
+  el("downloadPng").addEventListener("click", function () {
+    try {
+      var canvas = exportPNG();
+      var name = "token-activity-" + ((state.handle || "profile").replace(/^@/, "").replace(/[^\w.-]/g, "") || "profile") + ".png";
+
+      if (canvas.toBlob) {
+        canvas.toBlob(function (blob) {
+          if (!blob) { setStatus("PNG export failed."); return; }
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+          setStatus("PNG downloaded.");
+        }, "image/png");
+      } else {
+        var a2 = document.createElement("a");
+        a2.href = canvas.toDataURL("image/png");
+        a2.download = name;
+        document.body.appendChild(a2);
+        a2.click();
+        a2.remove();
+        setStatus("PNG downloaded.");
+      }
+    } catch (e) {
+      setStatus("PNG export failed.");
+    }
+  });
+
+  /* ----------------------------- window events -------------------------- */
+  var resizeTimer = null;
+
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      hideTip();
+      renderCharts();
+    }, 150);
+  });
+
+  window.addEventListener("scroll", hideTip, { passive: true });
+
+  /* -------------------------------- boot -------------------------------- */
+  loadState();
+  buildGrid();
+  syncFields();
+  applyView();
+  applyStyle();
+  render();
+  writeUrl();
+})();
