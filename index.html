@@ -9,12 +9,13 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23000'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23B84A39'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body data-style="openai">
+<body data-style="codex">
 
 <div class="topbar" role="group" aria-label="Design style">
   <div class="style-switch">
-    <button type="button" data-style-btn="openai" aria-pressed="true">OpenAI / Codex</button>
-    <button type="button" data-style-btn="claude" aria-pressed="false">Anthropic / Claude</button>
+    <button type="button" data-style-btn="codex" aria-pressed="true">Codex</button>
+    <button type="button" data-style-btn="claude-model" aria-pressed="false">Claude model usage</button>
+    <button type="button" data-style-btn="claude-tokens" aria-pressed="false">Claude token usage</button>
   </div>
 </div>
 
@@ -207,6 +208,62 @@
   </article>
 </section>
 
+<section class="tokens-page" id="view-claude-tokens" aria-label="Claude token usage" hidden>
+  <article class="tokens-card">
+    <header class="tokens-nav">
+      <div class="tokens-tabs" role="tablist" aria-label="Claude token usage views">
+        <button class="tokens-tab" id="ttab-overview" type="button" role="tab" aria-selected="true" aria-controls="tpanel-overview">Overview</button>
+        <button class="tokens-tab" id="ttab-models" type="button" role="tab" aria-selected="false" aria-controls="tpanel-models" tabindex="-1">Models</button>
+      </div>
+      <div class="tokens-filters">
+        <button class="filter-pill" id="tkModelFilter" type="button" aria-label="Model filter: All. Click to change.">Model: All</button>
+        <button class="filter-pill" id="tkTimeframe" type="button" aria-label="Timeframe: 30d. Click to change.">30d</button>
+      </div>
+    </header>
+
+    <div id="tpanel-overview" role="tabpanel" aria-labelledby="ttab-overview">
+      <div class="tk-grid">
+        <div class="tk-stat">
+          <div class="tk-stat-label">Sessions</div>
+          <div class="tk-stat-value" id="tkSessions">148</div>
+        </div>
+        <div class="tk-stat">
+          <div class="tk-stat-label">Messages</div>
+          <div class="tk-stat-value" id="tkMessages">3,420</div>
+        </div>
+        <div class="tk-stat">
+          <div class="tk-stat-label">Total tokens</div>
+          <div class="tk-stat-value" id="tkTotal">42.8M</div>
+        </div>
+        <div class="tk-stat">
+          <div class="tk-stat-label">Active days</div>
+          <div class="tk-stat-value" id="tkActiveDays">24</div>
+        </div>
+        <div class="tk-stat">
+          <div class="tk-stat-label">Peak hour</div>
+          <div class="tk-stat-value" id="tkPeakHour">2 PM</div>
+        </div>
+        <div class="tk-stat">
+          <div class="tk-stat-label">Favorite model</div>
+          <div class="tk-stat-value" id="tkFavorite">Claude Sonnet 4</div>
+        </div>
+      </div>
+
+      <div class="tk-matrix-wrap">
+        <div class="tk-matrix" id="tkMatrix" role="img" aria-label="Token activity matrix: 7 days by 24 hours"></div>
+      </div>
+    </div>
+
+    <div id="tpanel-models" role="tabpanel" aria-labelledby="ttab-models" hidden>
+      <div class="tk-models" id="tkModels"></div>
+    </div>
+
+    <footer class="tokens-foot">
+      <p class="tk-compare" id="tkCompare">You've used ~58&times; more tokens than War and Peace.</p>
+    </footer>
+  </article>
+</section>
+
 <button class="gear" id="gear" aria-label="Customize dashboard" title="Customize" aria-haspopup="dialog" aria-expanded="false">
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <circle cx="12" cy="12" r="3.1"/>
@@ -227,14 +284,16 @@
   <div class="field drawer-style">
     <span>Style</span>
     <div class="style-switch drawer-switch">
-      <button type="button" data-style-btn="openai" aria-pressed="true">OpenAI / Codex</button>
-      <button type="button" data-style-btn="claude" aria-pressed="false">Anthropic / Claude</button>
+      <button type="button" data-style-btn="codex" aria-pressed="true">Codex</button>
+      <button type="button" data-style-btn="claude-model" aria-pressed="false">Claude model usage</button>
+      <button type="button" data-style-btn="claude-tokens" aria-pressed="false">Claude token usage</button>
     </div>
   </div>
 
   <div class="drawer-tabs" role="tablist" aria-label="Customizer sections">
-    <button class="drawer-tab" id="dtab-profile" role="tab" aria-selected="true" aria-controls="dpanel-profile">Profile &amp; OpenAI Stats</button>
-    <button class="drawer-tab" id="dtab-claude" role="tab" aria-selected="false" aria-controls="dpanel-claude" tabindex="-1">Claude Session &amp; Limits</button>
+    <button class="drawer-tab" id="dtab-profile" role="tab" aria-selected="true" aria-controls="dpanel-profile">Codex</button>
+    <button class="drawer-tab" id="dtab-claude" role="tab" aria-selected="false" aria-controls="dpanel-claude" tabindex="-1">Claude model usage</button>
+    <button class="drawer-tab" id="dtab-tokens" role="tab" aria-selected="false" aria-controls="dpanel-tokens" tabindex="-1">Claude token usage</button>
   </div>
 
   <div class="drawer-panel" id="dpanel-profile" role="tabpanel" aria-labelledby="dtab-profile">
@@ -328,6 +387,51 @@
         <div class="range-row">
           <input type="range" id="fDensity" min="50" max="100" step="1" aria-label="Grid density">
           <em id="densityVal">92%</em>
+        </div>
+      </label>
+    </div>
+  </div>
+
+  <div class="drawer-panel" id="dpanel-tokens" role="tabpanel" aria-labelledby="dtab-tokens" hidden>
+    <div class="fields">
+      <div class="row">
+        <label class="field">
+          <span>Sessions</span>
+          <input type="text" id="fTkSessions" inputmode="numeric" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>Messages</span>
+          <input type="text" id="fTkMessages" inputmode="numeric" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Total tokens</span>
+        <input type="text" id="fTkTotal" autocomplete="off" spellcheck="false">
+        <small class="hint" id="tkTotalHint" aria-hidden="true">42,800,000 tokens</small>
+      </label>
+
+      <div class="row">
+        <label class="field">
+          <span>Active days</span>
+          <input type="text" id="fTkActiveDays" inputmode="numeric" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>Peak hour</span>
+          <input type="text" id="fTkPeakHour" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Favorite model</span>
+        <input type="text" id="fTkFavorite" autocomplete="off" spellcheck="false">
+      </label>
+
+      <label class="field">
+        <span>Matrix density</span>
+        <div class="range-row">
+          <input type="range" id="fTkDensity" min="20" max="100" step="1" aria-label="Matrix density">
+          <em id="tkDensityVal">65%</em>
         </div>
       </label>
     </div>
@@ -442,6 +546,7 @@
 
   <div class="actions">
     <button class="btn ghost wide" id="downloadPng" type="button">Download PNG</button>
+    <button class="btn ghost wide" id="copyShare" type="button">Copy Share Link</button>
   </div>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>

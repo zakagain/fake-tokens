@@ -1,7 +1,7 @@
 /* ==========================================================================
    Token activity — usage dashboard
-   Two design styles: OpenAI / Codex (pitch black) and Anthropic / Claude
-   (charcoal usage card). Pure CSS, no dependencies.
+   Three design styles: Codex (pitch black), Claude model usage (charcoal
+   usage card) and Claude token usage (insights card). Pure CSS, no dependencies.
    ========================================================================== */
 
 :root{
@@ -35,7 +35,8 @@ body{
   text-rendering:optimizeLegibility;
 }
 
-body[data-style="claude"]{background:#141413;}
+body[data-style="claude-model"],
+body[data-style="claude-tokens"]{background:#141413;}
 
 /* ---------- Top bar and style switcher ---------- */
 .topbar{
@@ -85,14 +86,18 @@ body[data-style="claude"]{background:#141413;}
 
 .style-switch button:focus-visible{outline:1px solid var(--blue-2);outline-offset:2px;}
 
-body[data-style="claude"] .style-switch{
+body[data-style="claude-model"] .style-switch,
+body[data-style="claude-tokens"] .style-switch{
   border-color:#2E2E2C;
   background:rgba(30,30,29,.88);
 }
 
-body[data-style="claude"] .style-switch button{color:#9CA3AF;}
-body[data-style="claude"] .style-switch button:hover{color:#E7E7E4;}
-body[data-style="claude"] .style-switch button[aria-pressed="true"]{background:#35352F;color:#F5F5F4;}
+body[data-style="claude-model"] .style-switch button,
+body[data-style="claude-tokens"] .style-switch button{color:#9CA3AF;}
+body[data-style="claude-model"] .style-switch button:hover,
+body[data-style="claude-tokens"] .style-switch button:hover{color:#E7E7E4;}
+body[data-style="claude-model"] .style-switch button[aria-pressed="true"],
+body[data-style="claude-tokens"] .style-switch button[aria-pressed="true"]{background:#35352F;color:#F5F5F4;}
 
 /* ---------- Profile (OpenAI style) ---------- */
 .page{
@@ -724,6 +729,204 @@ body[data-style="claude"] .style-switch button[aria-pressed="true"]{background:#
   color:#D6D6D2;
 }
 
+/* ---------- Claude token usage card ---------- */
+.tokens-page{
+  padding:96px 20px 64px;
+  display:flex;
+  justify-content:center;
+}
+
+.tokens-card{
+  width:100%;
+  max-width:900px;
+  background:#262624;
+  border:1px solid #363633;
+  border-radius:16px;
+  padding:24px 28px 26px;
+  color:#E5E5E0;
+}
+
+.tokens-nav{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+}
+
+.tokens-tabs{display:flex;align-items:center;gap:6px;}
+
+.tokens-tab{
+  appearance:none;
+  border:1px solid transparent;
+  background:none;
+  color:#9CA3AF;
+  font:inherit;
+  font-size:14px;
+  font-weight:500;
+  letter-spacing:-.005em;
+  padding:7px 14px;
+  border-radius:999px;
+  cursor:pointer;
+  transition:background .15s ease, color .15s ease, border-color .15s ease;
+}
+
+.tokens-tab:hover{color:#E5E5E0;}
+
+.tokens-tab[aria-selected="true"]{
+  background:#333330;
+  border-color:#42423F;
+  color:#FFFFFF;
+}
+
+.tokens-tab:focus-visible{outline:1px solid #38BDF8;outline-offset:2px;}
+
+.tokens-filters{display:flex;align-items:center;gap:8px;}
+
+.filter-pill{
+  appearance:none;
+  border:1px solid #55554F;
+  background:#454542;
+  color:#FFFFFF;
+  font:inherit;
+  font-size:12.5px;
+  font-weight:500;
+  letter-spacing:-.005em;
+  padding:6px 13px;
+  border-radius:999px;
+  cursor:pointer;
+  white-space:nowrap;
+  transition:background .15s ease, border-color .15s ease;
+}
+
+.filter-pill:hover{background:#55554F;border-color:#66665F;}
+.filter-pill:focus-visible{outline:1px solid #38BDF8;outline-offset:2px;}
+
+.tk-grid{
+  display:grid;
+  grid-template-columns:repeat(3, 1fr);
+  gap:14px;
+  margin-top:22px;
+}
+
+.tk-stat{
+  background:#333330;
+  border:1px solid #42423F;
+  border-radius:10px;
+  padding:14px 16px;
+  min-width:0;
+}
+
+.tk-stat-label{
+  font-size:13px;
+  line-height:1.3;
+  color:#B5B5B0;
+  letter-spacing:-.005em;
+}
+
+.tk-stat-value{
+  margin-top:6px;
+  font-size:22px;
+  font-weight:700;
+  line-height:1.25;
+  letter-spacing:-.01em;
+  color:#FFFFFF;
+  overflow-wrap:break-word;
+  font-variant-numeric:tabular-nums;
+}
+
+.tk-matrix-wrap{margin-top:24px;}
+
+.tk-matrix{
+  display:grid;
+  grid-template-columns:repeat(24, 1fr);
+  gap:4px;
+}
+
+.tk-cell{
+  aspect-ratio:1 / 1;
+  border-radius:4px;
+  background:#454542;
+  transition:filter .12s ease;
+}
+
+.tk-cell.lvl-1{background:#7DD3FC;}
+.tk-cell.lvl-2{background:#38BDF8;box-shadow:0 0 6px rgba(56,189,248,.22);}
+.tk-cell.lvl-3{background:#0EA5E9;box-shadow:0 0 7px rgba(14,165,233,.3);}
+.tk-cell.lvl-4{background:#0284C7;box-shadow:0 0 8px rgba(2,132,199,.38);}
+
+.tk-cell:hover{filter:brightness(1.3);outline:1px solid rgba(255,255,255,.65);outline-offset:1px;}
+
+.tk-models{display:flex;flex-direction:column;gap:12px;margin-top:22px;}
+
+.tk-model-row{
+  display:grid;
+  grid-template-columns:170px 1fr 72px 52px;
+  align-items:center;
+  gap:14px;
+  background:#333330;
+  border:1px solid #42423F;
+  border-radius:10px;
+  padding:14px 16px;
+  transition:opacity .15s ease, border-color .15s ease;
+}
+
+.tk-model-row.is-dim{opacity:.45;}
+.tk-model-row.is-focus{border-color:#38BDF8;}
+
+.tk-model-name{
+  font-size:14px;
+  font-weight:600;
+  color:#FFFFFF;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+.tk-model-track{
+  height:8px;
+  border-radius:999px;
+  background:#454542;
+  overflow:hidden;
+}
+
+.tk-model-fill{
+  display:block;
+  height:100%;
+  border-radius:999px;
+}
+
+.tk-model-value{
+  font-size:14px;
+  font-weight:600;
+  color:#FFFFFF;
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+
+.tk-model-pct{
+  font-size:12.5px;
+  color:#B5B5B0;
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+
+.tokens-foot{
+  margin-top:26px;
+  padding-top:18px;
+  border-top:1px solid #363633;
+}
+
+.tk-compare{
+  margin:0;
+  font-size:14px;
+  line-height:1.4;
+  letter-spacing:-.005em;
+  color:#E5E5E0;
+}
+
 /* ---------- Tooltip ---------- */
 .tooltip{
   position:fixed;
@@ -789,7 +992,8 @@ body[data-style="claude"] .style-switch button[aria-pressed="true"]{background:#
   outline-offset:2px;
 }
 
-body[data-style="claude"] .gear{color:#D6D6D2;}
+body[data-style="claude-model"] .gear,
+body[data-style="claude-tokens"] .gear{color:#D6D6D2;}
 
 /* ---------- Scrim + drawer ---------- */
 .scrim{
@@ -1120,6 +1324,24 @@ input[type="range"]:focus-visible{outline:1px solid var(--blue-2);outline-offset
 @media (max-width:560px){
   .page{padding:84px 16px 72px;}
   .claude-page{padding:84px 12px 48px;}
+  .tokens-page{padding:84px 12px 48px;}
+  .tokens-card{padding:18px 16px 20px;}
+  .tokens-tab{font-size:13px;padding:6px 12px;}
+  .filter-pill{font-size:11.5px;padding:5px 11px;}
+  .tk-grid{grid-template-columns:repeat(2, 1fr);gap:10px;margin-top:18px;}
+  .tk-stat{padding:12px 13px;}
+  .tk-stat-value{font-size:19px;}
+  .tk-matrix{gap:3px;}
+  .tk-cell{border-radius:3px;}
+  .tk-model-row{grid-template-columns:1fr auto auto;gap:6px 10px;padding:12px 14px;}
+  .tk-model-name{grid-column:1;grid-row:1;}
+  .tk-model-value{grid-column:2;grid-row:1;}
+  .tk-model-pct{grid-column:3;grid-row:1;}
+  .tk-model-track{grid-column:1 / -1;grid-row:2;}
+  .style-switch button{font-size:11px;padding:6px 8px;}
+  .drawer-switch button{font-size:10.5px;padding:7px 4px;white-space:normal;line-height:1.2;}
+  .drawer-tabs{gap:10px;}
+  .drawer-tab{font-size:10.5px;}
   .stats{margin-top:24px;}
   .stat{padding:14px 6px 13px;}
   .stat-value{font-size:15px;}

@@ -1,6 +1,6 @@
 # Token activity
 
-A small, dark dashboard for your token usage. It has two looks: a pitch-black profile with a contribution heatmap, and a charcoal usage card in the style of Anthropic / Claude. You switch between them with one click.
+A small, dark dashboard for your token usage. It has three looks: a pitch-black profile with a contribution heatmap, a charcoal usage card in the style of Anthropic / Claude, and a terminal-style insights card with a cyan activity matrix. You switch between them with one click.
 
 Everything is plain HTML, CSS and JavaScript. No packages, no build step, no network calls.
 
@@ -10,53 +10,69 @@ Everything is plain HTML, CSS and JavaScript. No packages, no build step, no net
 
 ## What you can do
 
-- Switch between **OpenAI's Codex** and **Anthropic's Claude** from the top bar or the settings drawer. Your choice is remembered.
+- Switch between **Codex**, **Claude model usage** and **Claude token usage** from the top bar or the settings drawer. Your choice is remembered.
 - Change the name, handle and initials. The avatar color comes from a hash of the name and initials, so it changes by itself as you type.
 - Upload a photo for the avatar, then zoom and nudge it until the crop looks right.
 - See your tokens by day, by week, or as a running total. Hover any day, bar or point for the exact number.
-- Fill in the Claude-style card: rate limits, reset times, session cost, line changes, token breakdown and the percentages in the limits section.
+- Fill in the Claude model usage card: rate limits, reset times, session cost, line changes, token breakdown and the percentages in the limits section.
+- Fill in the Claude token usage card: sessions, messages, total tokens, active days, peak hour, favorite model and matrix density. The card also has Overview and Models tabs, plus model and time filters.
 - Download a clean PNG of whichever style you are looking at. The gear and buttons stay out of the picture.
+- Copy a share link with your current style and settings. The link opens the same setup for anyone who opens it.
 
-## The two styles
+## The three styles
 
-**OpenAI / Codex** is the minimal profile. A round avatar, your name and handle, four stats in a pill, and a year of activity as a grid of small blue squares. The darkest blue square is your peak day, marked with a soft ring. Above the grid you can switch between daily, weekly and cumulative views.
+**Codex** is the minimal profile. A round avatar with your name and handle, four stats in a pill, and a year of activity as a grid of small blue squares. The darkest blue square is your peak day, marked with a soft ring. Above the grid you can switch between daily, weekly and cumulative views.
 
-**Anthropic / Claude** is a wide usage card. The top row holds the two rate limits, each with a reset time and a filled progress bar. Below that, "This session" shows cost, timing and line changes, while "Breakdown" lists input, output and cache tokens. The last section explains what is using your limits, with a time-range and model dropdown that both change the percentage.
+**Claude model usage** is a wide charcoal usage card. The top row holds the two rate limits, each with a reset time and a filled progress bar. Below that, "This session" shows cost, timing and line changes, while "Breakdown" lists input, output and cache tokens. The last section explains what is using your limits, with a time-range and model dropdown that both change the percentage.
+
+**Claude token usage** is a terminal-style insights card. The top bar has Overview and Models tabs on the left and filter pills for model and timeframe on the right. Overview shows six stat cards (Sessions, Messages, Total tokens, Active days, Peak hour, Favorite model) above a 24 × 7 activity matrix in shades of cyan and blue. Hover any square to see the day, hour and token volume. Models shows a per-model breakdown for Claude Sonnet 4, Claude Opus 4 and Claude Haiku 4. At the bottom of the card, a line compares your total tokens with *War and Peace* and recalculates when you edit the total.
 
 ## Opening the settings
 
-Click the gear in the top-right corner. The drawer has two parts:
+Click the gear in the top-right corner. The drawer has three parts:
 
-- **Profile & OpenAI Stats** — name, handle, initials, avatar color, avatar image, token totals, streaks and heatmap density.
-- **Claude Session & Limits** — the model label, both limits and reset texts, session numbers, the four token rows, and the context shares for 24h, 7d and 30d.
+- **Codex** — name, handle, initials, avatar color, avatar image, token totals, streaks and heatmap density.
+- **Claude model usage** — the model label, both limits and reset texts, session numbers, the four token rows, and the context shares for 24h, 7d and 30d.
+- **Claude token usage** — sessions, messages, total tokens, active days, peak hour, favorite model and matrix density.
 
-The **Download PNG** button sits in the drawer too. Reset brings everything back to the starting values.
+The **Download PNG** and **Copy Share Link** buttons sit in the drawer too. Reset brings everything back to the starting values.
 
-If you change the token totals, the Claude card's 30-day volume line and the cumulative chart follow along.
+If you change the token totals in Codex, the Claude model usage card's 30-day volume line and the cumulative chart follow along. If you change Total tokens in Claude token usage, the stat card, the model breakdown, the matrix tooltips and the *War and Peace* comparison follow along.
 
 ## Settings in the link
 
-The profile details and the style are written into the address, so you can bookmark or send a link to a specific setup:
+The profile details, the style and the Claude token usage stats are written into the address, so you can bookmark or send a link to a specific setup:
 
 ```
-?style=claude&name=Ada%20Lovelace&handle=@ada&peak=3.1B&lifetime=512B
+?style=claude-tokens&name=Ada%20Lovelace&handle=@ada&peak=3.1B&lifetime=512B&tTotal=42.8M
 ```
 
 | Parameter | What it sets | Default |
 | --- | --- | --- |
-| `style` | `openai` or `claude` | `openai` |
+| `style` | `codex`, `claude-model` or `claude-tokens` | `codex` |
 | `name`, `handle`, `initials` | Profile text | `Your Name`, `@yourhandle`, `YN` |
 | `color` | Avatar color override, e.g. `%233B6E8C` | automatic |
 | `peak`, `lifetime` | Token totals, short form or digits | `2.4B`, `248.6B` |
 | `longest`, `current` | Streak lengths in days | `142`, `48` |
 | `density` | Share of active days, 50–100 | `92` |
 | `view` | `daily`, `weekly` or `cumulative` | `daily` |
+| `tSessions`, `tMessages` | Claude token usage counts | `148`, `3420` |
+| `tTotal` | Claude token usage total tokens, short form or digits | `42.8M` |
+| `tActiveDays` | Active days | `24` |
+| `tPeakHour` | Peak hour label | `2 PM` |
+| `tFavorite` | Favorite model label | `Claude Sonnet 4` |
+| `tDensity` | Matrix density, 20–100 | `65` |
+| `tTab` | `overview` or `models` | `overview` |
+| `tModelFilter` | `All`, `Sonnet` or `Opus` | `All` |
+| `tTimeframe` | `7d`, `30d` or `all` | `30d` |
 
-Your avatar image and every Claude field are kept in this browser only. That keeps links short and avoids sending a photo inside a URL.
+Old links that use `style=openai` or `style=claude` still open Codex or Claude model usage.
+
+Your avatar image and every Claude model usage field are kept in this browser only. That keeps links short and avoids sending a photo inside a URL.
 
 ## A note on the data
 
-The token history is generated on the page from a fixed seed, so the demo always looks the same. Change `YEAR` in `app.js` to move the calendar.
+The token history is generated on the page from a fixed seed, so the demo always looks the same. Change `YEAR` in `app.js` to move the calendar. The Claude token usage matrix uses its own fixed seed and a smooth hour-of-day pattern, so it also looks the same on every load.
 
 ## License
 

@@ -3,8 +3,9 @@
    Vanilla JS. No dependencies, no build step.
 
    Styles:
-     openai  — pitch-black profile, stats pill, contribution heatmap.
-     claude  — charcoal usage card with limits, session and breakdown.
+     codex          — pitch-black profile, stats pill, contribution heatmap.
+     claude-model   — charcoal usage card with limits, session and breakdown.
+     claude-tokens  — terminal insights card with stat grid and activity matrix.
    ========================================================================== */
 (function () {
   "use strict";
@@ -22,11 +23,30 @@
   var COLORS = { 0: "#1C1C1E", 1: "#60A5FA", 2: "#3B82F6", 3: "#1D4ED8", 4: "#1E3A8A" };
   var PALETTE = ["#B84A39", "#3B6E8C", "#3A7D5C", "#7A4988", "#B5652A", "#4C51BF"];
   var VIEWS = ["daily", "weekly", "cumulative"];
-  var STYLES = ["openai", "claude"];
+  var STYLES = ["codex", "claude-model", "claude-tokens"];
   var RANGES = ["24h", "7d", "30d"];
   var FILTERS = ["All", "Opus", "Sonnet"];
   var RANGE_KEY = { "24h": "share24", "7d": "share7", "30d": "share30" };
   var MODEL_FACTOR = { All: 1, Opus: 1.12, Sonnet: 0.78 };
+
+  var TK_TIMEFRAMES = ["7d", "30d", "all"];
+  var TK_MODEL_FILTERS = ["All", "Sonnet", "Opus"];
+  var TK_TIMEFRAME_MULT = {
+    "7d": { total: 0.22, sessions: 0.2, messages: 0.21, days: 0.3 },
+    "30d": { total: 1, sessions: 1, messages: 1, days: 1 },
+    "all": { total: 3.6, sessions: 3.4, messages: 3.6, days: 3.9 }
+  };
+  var TK_MODEL_MULT = { All: 1, Sonnet: 0.62, Opus: 0.38 };
+  var TK_MODELS = [
+    { name: "Claude Sonnet 4", key: "Sonnet", share: 0.575, color: "#38BDF8" },
+    { name: "Claude Opus 4", key: "Opus", share: 0.325, color: "#0284C7" },
+    { name: "Claude Haiku 4", key: "", share: 0.1, color: "#7DD3FC" }
+  ];
+  var TK_COLORS = { 0: "#454542", 1: "#7DD3FC", 2: "#38BDF8", 3: "#0EA5E9", 4: "#0284C7" };
+  var TK_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  var TK_HOUR_WEIGHTS = [0.55, 0.42, 0.32, 0.26, 0.28, 0.38, 0.58, 0.84, 1.05, 1.24, 1.38, 1.42, 1.34, 1.3, 1.48, 1.46, 1.38, 1.26, 1.12, 1.0, 0.9, 0.8, 0.7, 0.6];
+  var TK_HOUR_MEAN = TK_HOUR_WEIGHTS.reduce(function (a, b) { return a + b; }, 0) / 24;
+  var WAR_AND_PEACE_TOKENS = 738000;
 
   var STORE_KEY = "token-activity:profile:v1";
   var EXPORT_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
@@ -37,7 +57,7 @@
     handle: "@yourhandle",
     initials: "YN",
     color: "",
-    style: "openai",
+    style: "codex",
     avatar: "",
     avatarZoom: 1,
     avatarX: 0,
@@ -70,6 +90,18 @@
       share30: 64,
       range: "24h",
       modelFilter: "All"
+    },
+    tokens: {
+      sessions: 148,
+      messages: 3420,
+      total: 42800000,
+      activeDays: 24,
+      peakHour: "2 PM",
+      favoriteModel: "Claude Sonnet 4",
+      density: 65,
+      tab: "overview",
+      modelFilter: "All",
+      timeframe: "30d"
     }
   };
 
@@ -170,6 +202,39 @@
     return out;
   }
 
+  function sanitizeTokens(raw) {
+    var d = DEFAULTS.tokens;
+    var out = Object.assign({}, d, raw || {});
+
+    if (typeof out.peakHour !== "string") out.peakHour = d.peakHour;
+    if (typeof out.favoriteModel !== "string") out.favoriteModel = d.favoriteModel;
+    out.peakHour = out.peakHour.slice(0, 16);
+    out.favoriteModel = out.favoriteModel.slice(0, 40);
+
+    ["sessions", "messages", "activeDays"].forEach(function (key) {
+      var n = Number(out[key]);
+      out[key] = isFinite(n) ? clamp(Math.round(n), 0, 1e9) : d[key];
+    });
+
+    var total = Number(out.total);
+    out.total = isFinite(total) ? clamp(total, 0, 1e15) : d.total;
+
+    var density = Number(out.density);
+    out.density = isFinite(density) ? clamp(Math.round(density), 20, 100) : d.density;
+
+    out.tab = out.tab === "models" ? "models" : "overview";
+    out.modelFilter = TK_MODEL_FILTERS.indexOf(out.modelFilter) === -1 ? d.modelFilter : out.modelFilter;
+    out.timeframe = TK_TIMEFRAMES.indexOf(out.timeframe) === -1 ? d.timeframe : out.timeframe;
+
+    return out;
+  }
+
+  function normalizeStyle(value) {
+    if (value === "openai") return "codex";
+    if (value === "claude") return "claude-model";
+    return STYLES.indexOf(value) === -1 ? "codex" : value;
+  }
+
   function sanitize(raw) {
     raw = raw || {};
 
@@ -178,7 +243,7 @@
       handle: typeof raw.handle === "string" ? raw.handle : DEFAULTS.handle,
       initials: typeof raw.initials === "string" ? raw.initials.slice(0, 3) : DEFAULTS.initials,
       color: typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color.toUpperCase() : "",
-      style: STYLES.indexOf(raw.style) === -1 ? "openai" : raw.style,
+      style: normalizeStyle(raw.style),
       avatar: typeof raw.avatar === "string" && raw.avatar.indexOf("data:image/") === 0 ? raw.avatar : "",
       avatarZoom: clamp(Number(raw.avatarZoom) || 1, 1, 2.5),
       avatarX: clamp(Number(raw.avatarX) || 0, -50, 50),
@@ -189,7 +254,8 @@
       current: raw.current === undefined || raw.current === null || raw.current === "" ? DEFAULTS.current : clamp(Math.round(Number(raw.current) || 0), 0, 100000),
       density: clamp(Math.round(Number(raw.density) || DEFAULTS.density), 50, 100),
       view: VIEWS.indexOf(raw.view) === -1 ? "daily" : raw.view,
-      claude: sanitizeClaude(raw.claude)
+      claude: sanitizeClaude(raw.claude),
+      tokens: sanitizeTokens(raw.tokens)
     };
   }
 
@@ -206,6 +272,16 @@
     var current = toInt(q.get("current"));
     var density = toInt(q.get("density"));
     var view = q.get("view");
+    var tSessions = toInt(q.get("tSessions"));
+    var tMessages = toInt(q.get("tMessages"));
+    var tTotal = parseTokens(q.get("tTotal"));
+    var tActiveDays = toInt(q.get("tActiveDays"));
+    var tPeakHour = q.get("tPeakHour");
+    var tFavorite = q.get("tFavorite");
+    var tDensity = toInt(q.get("tDensity"));
+    var tTab = q.get("tTab");
+    var tModelFilter = q.get("tModelFilter");
+    var tTimeframe = q.get("tTimeframe");
 
     if (name !== null) patch.name = name;
     if (handle !== null) patch.handle = handle;
@@ -218,6 +294,19 @@
     if (current !== null) patch.current = current;
     if (density !== null) patch.density = density;
     if (view !== null) patch.view = view;
+
+    var tokensPatch = {};
+    if (tSessions !== null) tokensPatch.sessions = tSessions;
+    if (tMessages !== null) tokensPatch.messages = tMessages;
+    if (tTotal !== null) tokensPatch.total = tTotal;
+    if (tActiveDays !== null) tokensPatch.activeDays = tActiveDays;
+    if (tPeakHour !== null) tokensPatch.peakHour = tPeakHour;
+    if (tFavorite !== null) tokensPatch.favoriteModel = tFavorite;
+    if (tDensity !== null) tokensPatch.density = tDensity;
+    if (tTab !== null) tokensPatch.tab = tTab;
+    if (tModelFilter !== null) tokensPatch.modelFilter = tModelFilter;
+    if (tTimeframe !== null) tokensPatch.timeframe = tTimeframe;
+    if (Object.keys(tokensPatch).length) patch.tokens = tokensPatch;
 
     return patch;
   }
@@ -234,7 +323,11 @@
       var q = new URLSearchParams(location.search);
       var hasParams = false;
       q.forEach(function () { hasParams = true; });
-      if (hasParams) base = Object.assign({}, base, fromQuery(q));
+      if (hasParams) {
+        var patch = fromQuery(q);
+        if (patch.tokens) patch.tokens = Object.assign({}, base.tokens || {}, patch.tokens);
+        base = Object.assign({}, base, patch);
+      }
     } catch (e) { /* ignore malformed URLs */ }
 
     state = sanitize(base);
@@ -253,24 +346,44 @@
     urlTimer = setTimeout(writeUrl, 250);
   }
 
-  // The URL carries the profile and the style. Large values (the avatar image
-  // and the whole Claude panel) stay in localStorage only.
+  // The URL carries the profile, the style and the Claude token usage stats.
+  // Large values (the avatar image and the Claude model usage panel) stay in
+  // localStorage only.
+  function shareQuery() {
+    var q = new URLSearchParams();
+    q.set("name", state.name);
+    q.set("handle", state.handle);
+    q.set("initials", state.initials);
+    q.set("peak", fmtShort(state.peak));
+    q.set("lifetime", fmtShort(state.lifetime));
+    q.set("longest", String(state.longest));
+    q.set("current", String(state.current));
+    q.set("density", String(state.density));
+    q.set("view", state.view);
+    q.set("style", state.style);
+    if (state.color) q.set("color", state.color);
+    var tk = state.tokens;
+    q.set("tSessions", String(tk.sessions));
+    q.set("tMessages", String(tk.messages));
+    q.set("tTotal", fmtShort(tk.total));
+    q.set("tActiveDays", String(tk.activeDays));
+    q.set("tPeakHour", tk.peakHour);
+    q.set("tFavorite", tk.favoriteModel);
+    q.set("tDensity", String(tk.density));
+    q.set("tTab", tk.tab);
+    q.set("tModelFilter", tk.modelFilter);
+    q.set("tTimeframe", tk.timeframe);
+    return q.toString();
+  }
+
   function writeUrl() {
     try {
-      var q = new URLSearchParams();
-      q.set("name", state.name);
-      q.set("handle", state.handle);
-      q.set("initials", state.initials);
-      q.set("peak", fmtShort(state.peak));
-      q.set("lifetime", fmtShort(state.lifetime));
-      q.set("longest", String(state.longest));
-      q.set("current", String(state.current));
-      q.set("density", String(state.density));
-      q.set("view", state.view);
-      q.set("style", state.style);
-      if (state.color) q.set("color", state.color);
-      history.replaceState(null, "", location.pathname + "?" + q.toString());
+      history.replaceState(null, "", location.pathname + "?" + shareQuery());
     } catch (e) { /* file:// or sandboxed contexts */ }
+  }
+
+  function shareUrl() {
+    return location.href.split("#")[0].split("?")[0] + "?" + shareQuery();
   }
 
   /* ---------------------------- data model ---------------------------- */
@@ -358,6 +471,7 @@
   /* ------------------------------ tooltip ------------------------------ */
   var tip = el("tip");
   var lastCell = null;
+  var lastTkCell = null;
 
   function placeTip(x, y) {
     var pad = 8;
@@ -379,6 +493,7 @@
   function hideTip() {
     tip.classList.remove("show");
     lastCell = null;
+    lastTkCell = null;
   }
 
   /* ------------------------------- grid -------------------------------- */
@@ -429,7 +544,7 @@
   }
 
   grid.addEventListener("mousemove", function (e) {
-    if (state.style !== "openai") return;
+    if (state.style !== "codex") return;
     var cell = e.target.closest(".cell[data-day]");
     if (!cell) { hideTip(); return; }
     if (cell !== lastCell) {
@@ -669,16 +784,205 @@
   }
 
   function renderCharts() {
-    if (state.style !== "openai") return;
+    if (state.style !== "codex") return;
     if (state.view === "weekly") renderWeekly();
     else if (state.view === "cumulative") renderCumulative();
   }
 
+  /* ------------------------- Claude token view -------------------------- */
+  function formatHour(h) {
+    if (h === 0) return "12 AM";
+    if (h === 12) return "12 PM";
+    return h < 12 ? h + " AM" : (h - 12) + " PM";
+  }
+
+  var tkCells = (function () {
+    var rnd = mulberry32(20260314);
+    var out = [];
+    for (var d = 0; d < 7; d++) {
+      for (var h = 0; h < 24; h++) {
+        out.push({
+          day: d,
+          hour: h,
+          r: rnd(),
+          l: rnd(),
+          v: rnd(),
+          w: TK_HOUR_WEIGHTS[h] / TK_HOUR_MEAN
+        });
+      }
+    }
+    return out;
+  })();
+
+  var tkCellEls = [];
+  var tkWeightSum = 1;
+
+  function tkLevel(cell, density) {
+    if (cell.r >= Math.min(0.98, density * cell.w)) return 0;
+    if (cell.l < 0.32) return 1;
+    if (cell.l < 0.62) return 2;
+    if (cell.l < 0.86) return 3;
+    return 4;
+  }
+
+  function tokenStats() {
+    var t = state.tokens;
+    var tf = TK_TIMEFRAME_MULT[t.timeframe];
+    var mf = TK_MODEL_MULT[t.modelFilter];
+    var days = Math.round(t.activeDays * tf.days * Math.sqrt(mf));
+    if (t.timeframe === "7d") days = Math.min(days, 7);
+    days = clamp(days, 0, 365);
+
+    return {
+      total: Math.max(0, t.total * tf.total * mf),
+      sessions: Math.max(0, Math.round(t.sessions * tf.sessions * mf)),
+      messages: Math.max(0, Math.round(t.messages * tf.messages * mf)),
+      days: days,
+      peakHour: t.peakHour,
+      favoriteModel: t.favoriteModel
+    };
+  }
+
+  function tkFooterText() {
+    var mult = tokenStats().total / WAR_AND_PEACE_TOKENS;
+    var multText = mult >= 10 ? String(Math.round(mult)) : trim1(mult);
+    return "You've used ~" + multText + "\u00D7 more tokens than War and Peace.";
+  }
+
+  function buildTokensMatrix() {
+    var box = el("tkMatrix");
+    if (!box) return;
+    tkCells.forEach(function (_, i) {
+      var cell = document.createElement("div");
+      cell.className = "tk-cell";
+      cell.dataset.idx = String(i);
+      box.appendChild(cell);
+      tkCellEls.push(cell);
+    });
+  }
+
+  function paintTokensMatrix() {
+    var density = state.tokens.density / 100;
+    tkWeightSum = 0;
+    tkCells.forEach(function (cell, i) {
+      var level = tkLevel(cell, density);
+      cell.level = level;
+      cell.weight = level ? (0.45 + cell.v) * (0.55 + level * 0.39) : 0;
+      if (level) tkWeightSum += cell.weight;
+      var node = tkCellEls[i];
+      if (node) node.className = "tk-cell" + (level ? " lvl-" + level : "");
+    });
+  }
+
+  function tkTipHTML(cell) {
+    var title = TK_DAYS[cell.day] + " \u00B7 " + formatHour(cell.hour);
+    var total = tokenStats().total;
+    var value = cell.level && tkWeightSum > 0
+      ? nf.format(Math.round(total * cell.weight / tkWeightSum)) + " tokens"
+      : "No activity";
+    return '<div class="t">' + title + '</div><div class="v">' + value + "</div>";
+  }
+
+  var tkMatrixEl = el("tkMatrix");
+  tkMatrixEl.addEventListener("mousemove", function (e) {
+    if (state.style !== "claude-tokens") return;
+    var node = e.target.closest(".tk-cell");
+    if (!node) { hideTip(); return; }
+    if (node !== lastTkCell) {
+      lastTkCell = node;
+      showTip(tkTipHTML(tkCells[Number(node.dataset.idx)]), e.clientX, e.clientY);
+    } else {
+      placeTip(e.clientX, e.clientY);
+    }
+  });
+  tkMatrixEl.addEventListener("mouseleave", hideTip);
+
+  function renderTokens() {
+    var t = state.tokens;
+    var s = tokenStats();
+
+    el("tkSessions").textContent = nf.format(s.sessions);
+    el("tkMessages").textContent = nf.format(s.messages);
+    el("tkTotal").textContent = fmtShort(s.total);
+    el("tkActiveDays").textContent = String(s.days);
+    el("tkPeakHour").textContent = s.peakHour;
+    el("tkFavorite").textContent = s.favoriteModel;
+
+    var modelFilter = el("tkModelFilter");
+    modelFilter.textContent = "Model: " + t.modelFilter;
+    modelFilter.setAttribute("aria-label", "Model filter: " + t.modelFilter + ". Click to change.");
+    var tfLabel = t.timeframe === "all" ? "All time" : t.timeframe;
+    var tfBtn = el("tkTimeframe");
+    tfBtn.textContent = tfLabel;
+    tfBtn.setAttribute("aria-label", "Timeframe: " + tfLabel + ". Click to change.");
+
+    var overviewTab = el("ttab-overview");
+    var modelsTab = el("ttab-models");
+    var showModels = t.tab === "models";
+    overviewTab.setAttribute("aria-selected", String(!showModels));
+    overviewTab.tabIndex = showModels ? -1 : 0;
+    modelsTab.setAttribute("aria-selected", String(showModels));
+    modelsTab.tabIndex = showModels ? 0 : -1;
+    el("tpanel-overview").hidden = showModels;
+    el("tpanel-models").hidden = !showModels;
+
+    var base = t.total * TK_TIMEFRAME_MULT[t.timeframe].total;
+    var maxShare = TK_MODELS[0].share;
+    el("tkModels").innerHTML = TK_MODELS.map(function (m) {
+      var dimmed = t.modelFilter !== "All" && t.modelFilter !== m.key;
+      var cls = "tk-model-row" + (dimmed ? " is-dim" : (t.modelFilter === m.key ? " is-focus" : ""));
+      var barW = Math.max(2, (m.share / maxShare) * 100);
+      return '<div class="' + cls + '">' +
+        '<span class="tk-model-name">' + m.name + '</span>' +
+        '<span class="tk-model-track"><span class="tk-model-fill" style="width:' + barW.toFixed(1) + '%;background:' + m.color + '"></span></span>' +
+        '<span class="tk-model-value">' + fmtShort(base * m.share) + '</span>' +
+        '<span class="tk-model-pct">' + trim1(m.share * 100) + '%</span>' +
+      '</div>';
+    }).join("");
+
+    el("tkCompare").textContent = tkFooterText();
+    paintTokensMatrix();
+  }
+
+  function setTokensTab(next) {
+    state.tokens.tab = next === "models" ? "models" : "overview";
+    hideTip();
+    renderTokens();
+    save();
+  }
+
+  el("ttab-overview").addEventListener("click", function () { setTokensTab("overview"); });
+  el("ttab-models").addEventListener("click", function () { setTokensTab("models"); });
+  [el("ttab-overview"), el("ttab-models")].forEach(function (btn) {
+    btn.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      var next = state.tokens.tab === "models" ? "overview" : "models";
+      setTokensTab(next);
+      (next === "models" ? el("ttab-models") : el("ttab-overview")).focus();
+    });
+  });
+
+  el("tkModelFilter").addEventListener("click", function () {
+    var i = TK_MODEL_FILTERS.indexOf(state.tokens.modelFilter);
+    state.tokens.modelFilter = TK_MODEL_FILTERS[(i + 1) % TK_MODEL_FILTERS.length];
+    renderTokens();
+    save();
+  });
+
+  el("tkTimeframe").addEventListener("click", function () {
+    var i = TK_TIMEFRAMES.indexOf(state.tokens.timeframe);
+    state.tokens.timeframe = TK_TIMEFRAMES[(i + 1) % TK_TIMEFRAMES.length];
+    renderTokens();
+    save();
+  });
+
   /* -------------------------------- style ------------------------------- */
   function applyStyle() {
     document.body.dataset.style = state.style;
-    el("view-openai").hidden = state.style !== "openai";
-    el("view-claude").hidden = state.style !== "claude";
+    el("view-openai").hidden = state.style !== "codex";
+    el("view-claude").hidden = state.style !== "claude-model";
+    el("view-claude-tokens").hidden = state.style !== "claude-tokens";
 
     Array.prototype.forEach.call(document.querySelectorAll("[data-style-btn]"), function (btn) {
       btn.setAttribute("aria-pressed", String(btn.dataset.styleBtn === state.style));
@@ -686,7 +990,8 @@
 
     hideTip();
 
-    if (state.style === "openai") renderCharts();
+    if (state.style === "codex") renderCharts();
+    if (state.style === "claude-tokens") renderTokens();
     save();
   }
 
@@ -747,6 +1052,7 @@
     renderProfile();
     renderStats();
     renderClaude();
+    renderTokens();
 
     dailyCounts = buildCounts();
     weeklySums = buildWeekly(dailyCounts);
@@ -861,6 +1167,14 @@
   var share7Input = el("fShare7");
   var share30Input = el("fShare30");
 
+  var tkSessionsInput = el("fTkSessions");
+  var tkMessagesInput = el("fTkMessages");
+  var tkTotalInput = el("fTkTotal");
+  var tkActiveDaysInput = el("fTkActiveDays");
+  var tkPeakHourInput = el("fTkPeakHour");
+  var tkFavoriteInput = el("fTkFavorite");
+  var tkDensityInput = el("fTkDensity");
+
   function setStatus(message) {
     statusLine.textContent = message;
     clearTimeout(setStatus.timer);
@@ -915,6 +1229,17 @@
     share24Input.value = c.share24;
     share7Input.value = c.share7;
     share30Input.value = c.share30;
+
+    var tk = state.tokens;
+    tkSessionsInput.value = tk.sessions;
+    tkMessagesInput.value = tk.messages;
+    tkTotalInput.value = fmtShort(tk.total);
+    el("tkTotalHint").textContent = nf.format(tk.total) + " tokens";
+    tkActiveDaysInput.value = tk.activeDays;
+    tkPeakHourInput.value = tk.peakHour;
+    tkFavoriteInput.value = tk.favoriteModel;
+    tkDensityInput.value = tk.density;
+    el("tkDensityVal").textContent = tk.density + "%";
   }
 
   /* profile fields */
@@ -1111,6 +1436,46 @@
   bindClaudeInt(linesAddInput, "linesAdd");
   bindClaudeInt(linesRemoveInput, "linesRemove");
 
+  /* Claude token fields */
+  function bindTokensInt(input, key) {
+    input.addEventListener("input", function () {
+      var n = toInt(input.value);
+      if (n !== null) {
+        state.tokens[key] = n;
+        render();
+      }
+    });
+  }
+
+  bindTokensInt(tkSessionsInput, "sessions");
+  bindTokensInt(tkMessagesInput, "messages");
+  bindTokensInt(tkActiveDaysInput, "activeDays");
+
+  tkTotalInput.addEventListener("input", function () {
+    var v = parseTokens(tkTotalInput.value);
+    if (v !== null) {
+      state.tokens.total = v;
+      el("tkTotalHint").textContent = nf.format(v) + " tokens";
+      render();
+    }
+  });
+
+  tkPeakHourInput.addEventListener("input", function () {
+    state.tokens.peakHour = tkPeakHourInput.value;
+    render();
+  });
+
+  tkFavoriteInput.addEventListener("input", function () {
+    state.tokens.favoriteModel = tkFavoriteInput.value;
+    render();
+  });
+
+  tkDensityInput.addEventListener("input", function () {
+    state.tokens.density = clamp(Math.round(Number(tkDensityInput.value) || DEFAULTS.tokens.density), 20, 100);
+    el("tkDensityVal").textContent = state.tokens.density + "%";
+    render();
+  });
+
   el("rangeSelect").addEventListener("change", function () {
     state.claude.range = RANGES.indexOf(this.value) === -1 ? "24h" : this.value;
     renderClaude();
@@ -1131,8 +1496,17 @@
     });
   });
 
+  el("copyShare").addEventListener("click", function () {
+    writeUrl();
+    copyText(shareUrl()).then(function () {
+      setStatus("Share link copied.");
+    }, function () {
+      setStatus("Copy failed. Your browser blocked it.");
+    });
+  });
+
   /* drawer */
-  var drawerTabs = [el("dtab-profile"), el("dtab-claude")];
+  var drawerTabs = [el("dtab-profile"), el("dtab-claude"), el("dtab-tokens")];
 
   function showDrawerTab(id) {
     drawerTabs.forEach(function (btn) {
@@ -1148,23 +1522,25 @@
     btn.addEventListener("keydown", function (e) {
       if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
       e.preventDefault();
-      var next = btn.id === "dtab-profile" ? "dtab-claude" : "dtab-profile";
-      showDrawerTab(next);
-      el(next).focus();
+      var i = drawerTabs.indexOf(btn);
+      var next = drawerTabs[(i + (e.key === "ArrowRight" ? 1 : drawerTabs.length - 1)) % drawerTabs.length];
+      showDrawerTab(next.id);
+      next.focus();
     });
   });
 
   function openDrawer() {
     lastFocus = document.activeElement;
     hideTip();
-    showDrawerTab(state.style === "claude" ? "dtab-claude" : "dtab-profile");
+    var tabId = state.style === "claude-model" ? "dtab-claude" : state.style === "claude-tokens" ? "dtab-tokens" : "dtab-profile";
+    showDrawerTab(tabId);
     scrim.removeAttribute("inert");
     drawer.removeAttribute("inert");
     scrim.classList.add("open");
     drawer.classList.add("open");
     el("gear").setAttribute("aria-expanded", "true");
 
-    var target = state.style === "claude" ? modelInput : nameInput;
+    var target = state.style === "claude-model" ? modelInput : state.style === "claude-tokens" ? tkSessionsInput : nameInput;
     target.focus();
     if (target.select) target.select();
   }
@@ -1604,8 +1980,210 @@
     return canvas;
   }
 
+  function exportClaudeTokensPNG() {
+    var t = state.tokens;
+    var s = tokenStats();
+    var scale = 2;
+    var W = 900;
+    var cardX = 24, cardY = 20, cardW = 852;
+    var isModels = t.tab === "models";
+    var cardH = isModels ? 484 : 588;
+    var H = cardH + 40;
+
+    var canvas = document.createElement("canvas");
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    var ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = "#141413";
+    ctx.fillRect(0, 0, W, H);
+
+    roundRect(ctx, cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1, 16);
+    ctx.fillStyle = "#262624";
+    ctx.fill();
+    ctx.strokeStyle = "#363633";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    var x = 52;
+    var right = 848;
+    var innerW = right - x;
+
+    /* navigation */
+    ctx.textBaseline = "middle";
+    var pillH = 32;
+    var pillY = 44;
+    ctx.font = "600 13.5px " + EXPORT_FONT;
+    var ovW = ctx.measureText("Overview").width + 32;
+    if (!isModels) {
+      roundRect(ctx, x, pillY, ovW, pillH, pillH / 2);
+      ctx.fillStyle = "#333330";
+      ctx.fill();
+      ctx.strokeStyle = "#42423F";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    ctx.fillStyle = isModels ? "#9CA3AF" : "#FFFFFF";
+    ctx.textAlign = "center";
+    ctx.fillText("Overview", x + ovW / 2, pillY + pillH / 2 + 1);
+
+    ctx.font = "500 13.5px " + EXPORT_FONT;
+    var modX = x + ovW + 18;
+    var modW = ctx.measureText("Models").width + 32;
+    if (isModels) {
+      roundRect(ctx, modX, pillY, modW, pillH, pillH / 2);
+      ctx.fillStyle = "#333330";
+      ctx.fill();
+      ctx.strokeStyle = "#42423F";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    ctx.fillStyle = isModels ? "#FFFFFF" : "#9CA3AF";
+    ctx.textAlign = "center";
+    ctx.fillText("Models", modX + modW / 2, pillY + pillH / 2 + 1);
+
+    /* filter pills */
+    var tfLabel = t.timeframe === "all" ? "All time" : t.timeframe;
+    var pills = ["Model: " + t.modelFilter, tfLabel];
+    ctx.font = "500 12.5px " + EXPORT_FONT;
+    var px = right;
+    for (var p = pills.length - 1; p >= 0; p--) {
+      var pW = ctx.measureText(pills[p]).width + 26;
+      var pX = px - pW;
+      roundRect(ctx, pX, 46, pW, 28, 14);
+      ctx.fillStyle = "#454542";
+      ctx.fill();
+      ctx.strokeStyle = "#55554F";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pills[p], pX + pW / 2, 61);
+      px = pX - 8;
+    }
+
+    if (!isModels) {
+      /* stat cards */
+      var stats = [
+        ["Sessions", nf.format(s.sessions)],
+        ["Messages", nf.format(s.messages)],
+        ["Total tokens", fmtShort(s.total)],
+        ["Active days", String(s.days)],
+        ["Peak hour", s.peakHour],
+        ["Favorite model", s.favoriteModel]
+      ];
+      var gap = 14;
+      var boxW = (innerW - gap * 2) / 3;
+      var boxH = 74;
+      stats.forEach(function (st, i) {
+        var col = i % 3;
+        var row = Math.floor(i / 3);
+        var bx = x + col * (boxW + gap);
+        var by = 98 + row * (boxH + gap);
+
+        roundRect(ctx, bx + 0.5, by + 0.5, boxW - 1, boxH - 1, 10);
+        ctx.fillStyle = "#333330";
+        ctx.fill();
+        ctx.strokeStyle = "#42423F";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = "#B5B5B0";
+        ctx.font = "400 13px " + EXPORT_FONT;
+        ctx.fillText(st[0], bx + 16, by + 27, boxW - 32);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "700 22px " + EXPORT_FONT;
+        ctx.fillText(st[1], bx + 16, by + 56, boxW - 32);
+      });
+
+      /* activity matrix */
+      var mGap = 4, mCell = 29;
+      var mW = 24 * mCell + 23 * mGap;
+      var mX = x + (innerW - mW) / 2;
+      var mY = 288;
+      var density = t.density / 100;
+      tkCells.forEach(function (cell, i) {
+        var d = Math.floor(i / 24);
+        var h = i % 24;
+        var level = tkLevel(cell, density);
+        roundRect(ctx, mX + h * (mCell + mGap), mY + d * (mCell + mGap), mCell, mCell, 4);
+        ctx.fillStyle = TK_COLORS[level];
+        ctx.fill();
+      });
+    } else {
+      /* per-model breakdown */
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = "#E5E5E0";
+      ctx.font = "600 13px " + EXPORT_FONT;
+      ctx.fillText("Per-model token breakdown", x, 122);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#9CA3AF";
+      ctx.font = "400 12px " + EXPORT_FONT;
+      ctx.fillText(tfLabel, right, 122);
+
+      var base = t.total * TK_TIMEFRAME_MULT[t.timeframe].total;
+      var maxShare = TK_MODELS[0].share;
+      var rowH = 84, rowGap = 14;
+      TK_MODELS.forEach(function (m, i) {
+        var ry = 140 + i * (rowH + rowGap);
+        var dimmed = t.modelFilter !== "All" && t.modelFilter !== m.key;
+        ctx.save();
+        ctx.globalAlpha = dimmed ? 0.4 : 1;
+        roundRect(ctx, x + 0.5, ry + 0.5, innerW - 1, rowH - 1, 10);
+        ctx.fillStyle = "#333330";
+        ctx.fill();
+        ctx.strokeStyle = "#42423F";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "600 15px " + EXPORT_FONT;
+        ctx.fillText(m.name, x + 18, ry + 33);
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "600 15px " + EXPORT_FONT;
+        var valText = fmtShort(base * m.share);
+        ctx.fillText(valText, right - 18, ry + 33);
+        var valW = ctx.measureText(valText).width;
+        ctx.fillStyle = "#9CA3AF";
+        ctx.font = "400 12.5px " + EXPORT_FONT;
+        ctx.fillText(trim1(m.share * 100) + "%", right - 18 - valW - 12, ry + 33);
+
+        roundRect(ctx, x + 18, ry + 52, innerW - 36, 8, 4);
+        ctx.fillStyle = "#454542";
+        ctx.fill();
+        var fillW = (innerW - 36) * Math.max(0.02, m.share / maxShare);
+        roundRect(ctx, x + 18, ry + 52, fillW, 8, 4);
+        ctx.fillStyle = m.color;
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+
+    /* footer comparison */
+    var cardBottom = cardY + cardH;
+    strokeLine(ctx, x, cardBottom - 64, right, cardBottom - 64, "#363633");
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#E5E5E0";
+    ctx.font = "400 14px " + EXPORT_FONT;
+    ctx.fillText(tkFooterText(), x, cardBottom - 30, innerW);
+
+    return canvas;
+  }
+
   function exportPNG() {
-    return state.style === "claude" ? exportClaudePNG() : exportOpenAIPNG();
+    if (state.style === "claude-model") return exportClaudePNG();
+    if (state.style === "claude-tokens") return exportClaudeTokensPNG();
+    return exportOpenAIPNG();
   }
 
   el("downloadPng").addEventListener("click", function () {
@@ -1656,6 +2234,7 @@
   /* -------------------------------- boot -------------------------------- */
   loadState();
   buildGrid();
+  buildTokensMatrix();
   syncFields();
   applyView();
   applyStyle();
