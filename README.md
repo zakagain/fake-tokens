@@ -11,6 +11,7 @@ Everything is plain HTML, CSS and JavaScript. No packages, no build step, no net
 ## What you can do
 
 - Switch between **Codex**, **Claude model usage** and **Claude token usage** from the top bar or the settings drawer. Your choice is remembered.
+- Switch between dark and light mode with the ☀ / ☾ pill next to the style switcher or inside the settings drawer. Your choice is remembered, and links can set it with `?theme=light` or `?theme=dark`. Each style has its own light palette: cool alabaster, warm parchment and warm stone.
 - Change the name, handle and initials. The avatar color comes from a hash of the name and initials, so it changes by itself as you type.
 - Upload a photo for the avatar, then zoom and nudge it until the crop looks right.
 - See your tokens by day, by week, or as a running total. Hover any day, bar or point for the exact number.
@@ -50,6 +51,7 @@ The profile details, the style and the Claude token usage stats are written into
 | Parameter | What it sets | Default |
 | --- | --- | --- |
 | `style` | `codex`, `claude-model` or `claude-tokens` | `codex` |
+| `theme` | `dark` or `light` | `dark` |
 | `name`, `handle`, `initials` | Profile text | `Your Name`, `@yourhandle`, `YN` |
 | `color` | Avatar color override, e.g. `%233B6E8C` | automatic |
 | `peak`, `lifetime` | Token totals, short form or digits | `2.4B`, `248.6B` |

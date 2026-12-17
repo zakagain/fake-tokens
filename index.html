@@ -3,19 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <meta name="description" content="A dark-mode token usage dashboard with OpenAI and Anthropic design styles, daily, weekly and cumulative views.">
 <title>Token activity — usage dashboard</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23000'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23B84A39'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body data-style="codex">
+<body data-style="codex" data-theme="dark">
 
-<div class="topbar" role="group" aria-label="Design style">
-  <div class="style-switch">
+<div class="topbar" role="group" aria-label="Design style and theme">
+  <div class="style-switch" role="group" aria-label="Design style">
     <button type="button" data-style-btn="codex" aria-pressed="true">Codex</button>
     <button type="button" data-style-btn="claude-model" aria-pressed="false">Claude model usage</button>
     <button type="button" data-style-btn="claude-tokens" aria-pressed="false">Claude token usage</button>
+  </div>
+  <div class="theme-switch" role="group" aria-label="Theme">
+    <button type="button" data-theme-btn="light" aria-pressed="false" aria-label="Light mode" title="Light mode">&#9728;</button>
+    <button type="button" data-theme-btn="dark" aria-pressed="true" aria-label="Dark mode" title="Dark mode">&#9790;</button>
   </div>
 </div>
 
@@ -287,6 +291,14 @@
       <button type="button" data-style-btn="codex" aria-pressed="true">Codex</button>
       <button type="button" data-style-btn="claude-model" aria-pressed="false">Claude model usage</button>
       <button type="button" data-style-btn="claude-tokens" aria-pressed="false">Claude token usage</button>
+    </div>
+  </div>
+
+  <div class="field drawer-theme">
+    <span>Theme</span>
+    <div class="theme-switch drawer-theme-switch" role="group" aria-label="Theme">
+      <button type="button" data-theme-btn="light" aria-pressed="false" aria-label="Light mode" title="Light mode">&#9728;</button>
+      <button type="button" data-theme-btn="dark" aria-pressed="true" aria-label="Dark mode" title="Dark mode">&#9790;</button>
     </div>
   </div>
 

@@ -20,7 +20,11 @@
   var OFFSET = new Date(YEAR, 0, 1).getDay(); // Thursday = 4
   var PEAK_IDX = Math.round((new Date(YEAR, 9, 14) - new Date(YEAR, 0, 1)) / 86400000);
 
-  var COLORS = { 0: "#1C1C1E", 1: "#60A5FA", 2: "#3B82F6", 3: "#1D4ED8", 4: "#1E3A8A" };
+  var THEMES = ["light", "dark"];
+  var HEAT_COLORS = {
+    dark: { 0: "#1C1C1E", 1: "#60A5FA", 2: "#3B82F6", 3: "#1D4ED8", 4: "#1E3A8A" },
+    light: { 0: "#E1E4EA", 1: "#93C5FD", 2: "#3B82F6", 3: "#1D4ED8", 4: "#1E3A8A" }
+  };
   var PALETTE = ["#B84A39", "#3B6E8C", "#3A7D5C", "#7A4988", "#B5652A", "#4C51BF"];
   var VIEWS = ["daily", "weekly", "cumulative"];
   var STYLES = ["codex", "claude-model", "claude-tokens"];
@@ -42,7 +46,18 @@
     { name: "Claude Opus 4", key: "Opus", share: 0.325, color: "#0284C7" },
     { name: "Claude Haiku 4", key: "", share: 0.1, color: "#7DD3FC" }
   ];
-  var TK_COLORS = { 0: "#454542", 1: "#7DD3FC", 2: "#38BDF8", 3: "#0EA5E9", 4: "#0284C7" };
+  var TK_COLORS = {
+    dark: { 0: "#454542", 1: "#7DD3FC", 2: "#38BDF8", 3: "#0EA5E9", 4: "#0284C7" },
+    light: { 0: "#D6D2C8", 1: "#38BDF8", 2: "#0284C7", 3: "#0369A1", 4: "#075985" }
+  };
+  var TK_MODEL_COLORS = {
+    dark: { Sonnet: "#38BDF8", Opus: "#0284C7", "": "#7DD3FC" },
+    light: { Sonnet: "#0284C7", Opus: "#0369A1", "": "#38BDF8" }
+  };
+  function tkModelColor(m) {
+    var set = TK_MODEL_COLORS[state.theme] || TK_MODEL_COLORS.dark;
+    return set[m.key] || m.color;
+  }
   var TK_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   var TK_HOUR_WEIGHTS = [0.55, 0.42, 0.32, 0.26, 0.28, 0.38, 0.58, 0.84, 1.05, 1.24, 1.38, 1.42, 1.34, 1.3, 1.48, 1.46, 1.38, 1.26, 1.12, 1.0, 0.9, 0.8, 0.7, 0.6];
   var TK_HOUR_MEAN = TK_HOUR_WEIGHTS.reduce(function (a, b) { return a + b; }, 0) / 24;
@@ -58,6 +73,7 @@
     initials: "YN",
     color: "",
     style: "codex",
+    theme: "dark",
     avatar: "",
     avatarZoom: 1,
     avatarX: 0,
@@ -244,6 +260,7 @@
       initials: typeof raw.initials === "string" ? raw.initials.slice(0, 3) : DEFAULTS.initials,
       color: typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color.toUpperCase() : "",
       style: normalizeStyle(raw.style),
+      theme: raw.theme === "light" ? "light" : "dark",
       avatar: typeof raw.avatar === "string" && raw.avatar.indexOf("data:image/") === 0 ? raw.avatar : "",
       avatarZoom: clamp(Number(raw.avatarZoom) || 1, 1, 2.5),
       avatarX: clamp(Number(raw.avatarX) || 0, -50, 50),
@@ -266,6 +283,7 @@
     var initials = q.get("initials");
     var color = q.get("color");
     var style = q.get("style");
+    var theme = q.get("theme");
     var peak = parseTokens(q.get("peak"));
     var lifetime = parseTokens(q.get("lifetime"));
     var longest = toInt(q.get("longest"));
@@ -288,6 +306,7 @@
     if (initials !== null) patch.initials = initials;
     if (color !== null) patch.color = color;
     if (style !== null) patch.style = style;
+    if (theme === "light" || theme === "dark") patch.theme = theme;
     if (peak !== null) patch.peak = peak;
     if (lifetime !== null) patch.lifetime = lifetime;
     if (longest !== null) patch.longest = longest;
@@ -361,6 +380,7 @@
     q.set("density", String(state.density));
     q.set("view", state.view);
     q.set("style", state.style);
+    q.set("theme", state.theme);
     if (state.color) q.set("color", state.color);
     var tk = state.tokens;
     q.set("tSessions", String(tk.sessions));
@@ -525,10 +545,11 @@
   }
 
   function paintGrid() {
+    var heat = HEAT_COLORS[state.theme] || HEAT_COLORS.dark;
     for (var i = 0; i < DAYS; i++) {
       var cell = cells[i + OFFSET];
       if (!cell) continue;
-      cell.style.background = COLORS[levelForDaily(dailyCounts[i])];
+      cell.style.background = heat[levelForDaily(dailyCounts[i])];
       cell.classList.toggle("peak", i === PEAK_IDX);
     }
   }
@@ -934,7 +955,7 @@
       var barW = Math.max(2, (m.share / maxShare) * 100);
       return '<div class="' + cls + '">' +
         '<span class="tk-model-name">' + m.name + '</span>' +
-        '<span class="tk-model-track"><span class="tk-model-fill" style="width:' + barW.toFixed(1) + '%;background:' + m.color + '"></span></span>' +
+        '<span class="tk-model-track"><span class="tk-model-fill" style="width:' + barW.toFixed(1) + '%;background:' + tkModelColor(m) + '"></span></span>' +
         '<span class="tk-model-value">' + fmtShort(base * m.share) + '</span>' +
         '<span class="tk-model-pct">' + trim1(m.share * 100) + '%</span>' +
       '</div>';
@@ -1012,6 +1033,31 @@
 
   Array.prototype.forEach.call(document.querySelectorAll("[data-style-btn]"), function (btn) {
     btn.addEventListener("click", function () { setStyle(btn.dataset.styleBtn); });
+  });
+
+  /* -------------------------------- theme ------------------------------- */
+  function applyTheme() {
+    document.body.dataset.theme = state.theme;
+    document.documentElement.style.colorScheme = state.theme;
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-theme-btn]"), function (btn) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.themeBtn === state.theme));
+    });
+
+    hideTip();
+    if (dailyCounts.length) paintGrid();
+    if (state.style === "claude-tokens") renderTokens();
+  }
+
+  function setTheme(next) {
+    if (THEMES.indexOf(next) === -1) return;
+    state.theme = next;
+    applyTheme();
+    save();
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-theme-btn]"), function (btn) {
+    btn.addEventListener("click", function () { setTheme(btn.dataset.themeBtn); });
   });
 
   /* -------------------------------- view -------------------------------- */
@@ -1581,6 +1627,7 @@
     syncFields();
     applyView();
     applyStyle();
+    applyTheme();
     render();
     setStatus("Defaults restored.");
   });
@@ -1606,6 +1653,64 @@
     ctx.stroke();
   }
 
+  var EXPORT_PALETTES = {
+    codex: {
+      dark: {
+        canvas: "#000000", pillFill: "#000000", pillStroke: "#262626", divider: "#1F1F1F",
+        title: "#FFFFFF", secondary: "#8E8E93", avatarInk: "#FFFFFF",
+        peakStroke: "rgba(96,165,250,0.75)", peakGlow: "rgba(37,99,235,0.65)"
+      },
+      light: {
+        canvas: "#F4F5F7", pillFill: "#EBEDF0", pillStroke: "#D8DCE3", divider: "#DFE3EA",
+        title: "#111318", secondary: "#5C6470", avatarInk: "#FAF9F6",
+        peakStroke: "rgba(29,78,216,0.8)", peakGlow: "rgba(59,130,246,0.45)"
+      }
+    },
+    "claude-model": {
+      dark: {
+        canvas: "#141413", cardFill: "#1E1E1D", cardStroke: "#2E2E2C", divider: "#2A2A28",
+        title: "#F5F5F4", label: "#E7E7E4", secondary: "#9CA3AF", faint: "#6F6F6B", metaLabel: "#8B8B86",
+        badgeFill: "#232322", badgeStroke: "#2E2E2C", badgeText: "#D6D6D2", bodySoft: "#D6D6D2",
+        innerFill: "#232322", innerStroke: "#2E2E2C", track: "#2D2D2B",
+        crimson: "#DC2626", azure: "#3B82F6", plus: "#4ADE80", minus: "#F87171",
+        tagText: "#B4B4AE", selectFill: "#232322", selectStroke: "#2E2E2C", selectText: "#D6D6D2", chevron: "#9CA3AF",
+        avatarInk: "#FFFFFF"
+      },
+      light: {
+        canvas: "#F5F3EE", cardFill: "#EDEAE2", cardStroke: "#DDD8CC", divider: "#D8D2C5",
+        title: "#1C1B18", label: "#1C1B18", secondary: "#6B675E", faint: "#857F73", metaLabel: "#6B675E",
+        badgeFill: "#E4E0D5", badgeStroke: "#D8D2C5", badgeText: "#1C1B18", bodySoft: "#3F3C35",
+        innerFill: "#E4E0D5", innerStroke: "#D8D2C5", track: "#D8D2C5",
+        crimson: "#C83E2B", azure: "#2563EB", plus: "#15803D", minus: "#B91C1C",
+        tagText: "#5E5A51", selectFill: "#E4E0D5", selectStroke: "#D8D2C5", selectText: "#1C1B18", chevron: "#6B675E",
+        avatarInk: "#FAF9F6"
+      }
+    },
+    "claude-tokens": {
+      dark: {
+        canvas: "#141413", cardFill: "#262624", cardStroke: "#363633", divider: "#363633",
+        title: "#FFFFFF", soft: "#E5E5E0", secondary: "#9CA3AF", label: "#B5B5B0",
+        pillFill: "#333330", pillStroke: "#42423F", pillText: "#FFFFFF",
+        filterFill: "#454542", filterStroke: "#55554F", filterText: "#FFFFFF",
+        boxFill: "#333330", boxStroke: "#42423F", track: "#454542",
+        avatarInk: "#FFFFFF"
+      },
+      light: {
+        canvas: "#F2F0EB", cardFill: "#E9E6DF", cardStroke: "#D6D1C7", divider: "#D6D1C7",
+        title: "#1A1917", soft: "#1A1917", secondary: "#636058", label: "#636058",
+        pillFill: "#2C2B28", pillStroke: "#3B3935", pillText: "#F5F3EE",
+        filterFill: "#2C2B28", filterStroke: "#3B3935", filterText: "#F5F3EE",
+        boxFill: "#DFDCD3", boxStroke: "#CFC9BD", track: "#CFC9BD",
+        avatarInk: "#FAF9F6"
+      }
+    }
+  };
+
+  function exportPalette(style) {
+    var set = EXPORT_PALETTES[style] || EXPORT_PALETTES.codex;
+    return set[state.theme] || set.dark;
+  }
+
   function drawAvatar(ctx, cx, cy, r) {
     var initials = (state.initials || "").toUpperCase() || "\u2014";
     ctx.save();
@@ -1625,7 +1730,7 @@
       var dy = cy - h / 2 + (state.avatarY / 100) * r;
       ctx.drawImage(img, dx, dy, w, h);
     } else {
-      ctx.fillStyle = "#FFFFFF";
+      ctx.fillStyle = exportPalette(state.style).avatarInk;
       ctx.font = "500 " + Math.round(r * 0.64) + "px " + EXPORT_FONT;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -1645,24 +1750,29 @@
     var ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
 
-    ctx.fillStyle = "#000000";
+    var pal = exportPalette("codex");
+    var heat = HEAT_COLORS[state.theme] || HEAT_COLORS.dark;
+
+    ctx.fillStyle = pal.canvas;
     ctx.fillRect(0, 0, W, H);
     ctx.textBaseline = "middle";
 
     var cx = W / 2;
     drawAvatar(ctx, cx, 100, 44);
 
-    ctx.fillStyle = "#FFFFFF";
+    ctx.fillStyle = pal.title;
     ctx.textAlign = "center";
     ctx.font = "600 20px " + EXPORT_FONT;
     ctx.fillText(state.name || "", cx, 186, 620);
     ctx.font = "400 14px " + EXPORT_FONT;
-    ctx.fillStyle = "#8E8E93";
+    ctx.fillStyle = pal.secondary;
     ctx.fillText(state.handle || "", cx, 210, 620);
 
     var pillX = 70, pillY = 240, pillW = 760, pillH = 78;
     roundRect(ctx, pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1, 16);
-    ctx.strokeStyle = "#262626";
+    ctx.fillStyle = pal.pillFill;
+    ctx.fill();
+    ctx.strokeStyle = pal.pillStroke;
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -1676,11 +1786,11 @@
     var colW = pillW / stats.length;
     stats.forEach(function (s, i) {
       var center = pillX + colW * i + colW / 2;
-      if (i > 0) strokeLine(ctx, pillX + colW * i, pillY, pillX + colW * i, pillY + pillH, "#1F1F1F");
-      ctx.fillStyle = "#FFFFFF";
+      if (i > 0) strokeLine(ctx, pillX + colW * i, pillY, pillX + colW * i, pillY + pillH, pal.divider);
+      ctx.fillStyle = pal.title;
       ctx.font = "500 16px " + EXPORT_FONT;
       ctx.fillText(s.value, center, pillY + 30, colW - 16);
-      ctx.fillStyle = "#8E8E93";
+      ctx.fillStyle = pal.secondary;
       ctx.font = "400 13px " + EXPORT_FONT;
       ctx.fillText(s.label, center, pillY + 53, colW - 16);
     });
@@ -1690,7 +1800,7 @@
     var gridY = 382;
 
     ctx.textAlign = "left";
-    ctx.fillStyle = "#FFFFFF";
+    ctx.fillStyle = pal.title;
     ctx.font = "600 16px " + EXPORT_FONT;
     ctx.fillText("Token activity", gridX, 362);
 
@@ -1703,15 +1813,15 @@
       var y = gridY + row * (CELL + GAP);
 
       roundRect(ctx, x, y, CELL, CELL, 3);
-      ctx.fillStyle = COLORS[levelForDaily(dailyCounts[day])];
+      ctx.fillStyle = heat[levelForDaily(dailyCounts[day])];
       ctx.fill();
 
       if (day === PEAK_IDX) {
         ctx.save();
-        ctx.shadowColor = "rgba(37,99,235,0.65)";
+        ctx.shadowColor = pal.peakGlow;
         ctx.shadowBlur = 8;
         roundRect(ctx, x + 0.5, y + 0.5, CELL - 1, CELL - 1, 3);
-        ctx.strokeStyle = "rgba(96,165,250,0.75)";
+        ctx.strokeStyle = pal.peakStroke;
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.restore();
@@ -1719,7 +1829,7 @@
     }
 
     ctx.font = "400 11px " + EXPORT_FONT;
-    ctx.fillStyle = "#8E8E93";
+    ctx.fillStyle = pal.secondary;
     for (var m = 0; m < 12; m++) {
       var d = new Date(YEAR, m, 1);
       var idx = Math.round((d - new Date(YEAR, 0, 1)) / 86400000);
@@ -1730,32 +1840,32 @@
     return canvas;
   }
 
-  function drawLimitCard(ctx, x, y, w, label, reset, pct, color, fraction) {
+  function drawLimitCard(ctx, x, y, w, label, reset, pct, color, fraction, pal) {
     roundRect(ctx, x, y, w, 76, 12);
-    ctx.fillStyle = "#232322";
+    ctx.fillStyle = pal.innerFill;
     ctx.fill();
-    ctx.strokeStyle = "#2E2E2C";
+    ctx.strokeStyle = pal.innerStroke;
     ctx.lineWidth = 1;
     ctx.stroke();
 
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "#E7E7E4";
+    ctx.fillStyle = pal.label;
     ctx.font = "400 13px " + EXPORT_FONT;
     ctx.fillText(label, x + 16, y + 27, w - 190);
 
     ctx.textAlign = "right";
-    ctx.fillStyle = "#F5F5F4";
+    ctx.fillStyle = pal.title;
     ctx.font = "600 13px " + EXPORT_FONT;
     ctx.fillText(pct, x + w - 16, y + 27);
     var pctW = ctx.measureText(pct).width;
 
-    ctx.fillStyle = "#9CA3AF";
+    ctx.fillStyle = pal.secondary;
     ctx.font = "400 11.5px " + EXPORT_FONT;
     ctx.fillText(reset, x + w - 16 - pctW - 10, y + 27, w - 210);
 
     roundRect(ctx, x + 16, y + 46, w - 32, 8, 4);
-    ctx.fillStyle = "#2D2D2B";
+    ctx.fillStyle = pal.track;
     ctx.fill();
 
     var fillW = (w - 32) * clamp(fraction, 0, 1);
@@ -1766,7 +1876,7 @@
     }
   }
 
-  function drawPill(ctx, rightX, centerY, text) {
+  function drawPill(ctx, rightX, centerY, text, pal) {
     ctx.font = "400 11.5px " + EXPORT_FONT;
     var textW = ctx.measureText(text).width;
     var w = textW + 34;
@@ -1774,18 +1884,18 @@
     var x = rightX - w;
 
     roundRect(ctx, x, centerY - h / 2, w, h, h / 2);
-    ctx.fillStyle = "#232322";
+    ctx.fillStyle = pal.selectFill;
     ctx.fill();
-    ctx.strokeStyle = "#2E2E2C";
+    ctx.strokeStyle = pal.selectStroke;
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    ctx.fillStyle = "#D6D6D2";
+    ctx.fillStyle = pal.selectText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(text, x + 11, centerY + 1);
 
-    ctx.fillStyle = "#9CA3AF";
+    ctx.fillStyle = pal.chevron;
     ctx.font = "400 11px " + EXPORT_FONT;
     ctx.fillText("\u2304", x + w - 15, centerY);
 
@@ -1804,14 +1914,16 @@
     var ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
 
-    ctx.fillStyle = "#141413";
+    var pal = exportPalette("claude-model");
+
+    ctx.fillStyle = pal.canvas;
     ctx.fillRect(0, 0, W, H);
 
     var card = { x: 24, y: 20, w: 852, h: 528 };
     roundRect(ctx, card.x + 0.5, card.y + 0.5, card.w - 1, card.h - 1, 16);
-    ctx.fillStyle = "#1E1E1D";
+    ctx.fillStyle = pal.cardFill;
     ctx.fill();
-    ctx.strokeStyle = "#2E2E2C";
+    ctx.strokeStyle = pal.cardStroke;
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -1822,7 +1934,7 @@
     /* header */
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "#F5F5F4";
+    ctx.fillStyle = pal.title;
     ctx.font = "600 20px " + EXPORT_FONT;
     ctx.fillText("Usage", x, 62);
     var titleW = ctx.measureText("Usage").width;
@@ -1832,9 +1944,9 @@
     var badgeX = x + titleW + 16;
     var badgeW = Math.min(innerW - (badgeX - x) - 44, ctx.measureText(badgeText).width + 44);
     roundRect(ctx, badgeX, 46, badgeW, 26, 13);
-    ctx.fillStyle = "#232322";
+    ctx.fillStyle = pal.badgeFill;
     ctx.fill();
-    ctx.strokeStyle = "#2E2E2C";
+    ctx.strokeStyle = pal.badgeStroke;
     ctx.stroke();
 
     drawAvatar(ctx, badgeX + 14, 59, 9);
@@ -1842,24 +1954,24 @@
     ctx.beginPath();
     ctx.rect(badgeX + 26, 46, badgeW - 32, 26);
     ctx.clip();
-    ctx.fillStyle = "#D6D6D2";
+    ctx.fillStyle = pal.badgeText;
     ctx.font = "400 12px " + EXPORT_FONT;
     ctx.textBaseline = "middle";
     ctx.fillText(badgeText, badgeX + 26, 60);
     ctx.restore();
 
-    strokeLine(ctx, x, 84, right, 84, "#2A2A28");
+    strokeLine(ctx, x, 84, right, 84, pal.divider);
 
     /* limit cards */
     var gap = 16;
     var cardW = (innerW - gap) / 2;
-    drawLimitCard(ctx, x, 100, cardW, "5-hour limit", c.reset5, pctText(c.limit5), "#DC2626", c.limit5 / 100);
-    drawLimitCard(ctx, x + cardW + gap, 100, cardW, "Weekly \u00b7 all models", c.resetWeek, pctText(c.limitWeek), "#3B82F6", c.limitWeek / 100);
+    drawLimitCard(ctx, x, 100, cardW, "5-hour limit", c.reset5, pctText(c.limit5), pal.crimson, c.limit5 / 100, pal);
+    drawLimitCard(ctx, x + cardW + gap, 100, cardW, "Weekly \u00b7 all models", c.resetWeek, pctText(c.limitWeek), pal.azure, c.limitWeek / 100, pal);
 
     /* split */
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "#F5F5F4";
+    ctx.fillStyle = pal.title;
     ctx.font = "600 13px " + EXPORT_FONT;
     ctx.fillText("This session", x, 204);
     ctx.fillText("Breakdown", 520, 204);
@@ -1868,11 +1980,11 @@
     var modelTextW = Math.min(ctx.measureText(c.model).width, 150);
     var tagW = modelTextW + 16;
     roundRect(ctx, right - tagW, 188, tagW, 21, 6);
-    ctx.fillStyle = "#232322";
+    ctx.fillStyle = pal.innerFill;
     ctx.fill();
-    ctx.strokeStyle = "#2E2E2C";
+    ctx.strokeStyle = pal.innerStroke;
     ctx.stroke();
-    ctx.fillStyle = "#B4B4AE";
+    ctx.fillStyle = pal.tagText;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(c.model, right - tagW / 2, 199, tagW - 12);
@@ -1887,16 +1999,16 @@
       var labelY = row === 0 ? 236 : 288;
       var valueY = labelY + 18;
       labels[row].forEach(function (label, i) {
-        ctx.fillStyle = "#8B8B86";
+        ctx.fillStyle = pal.metaLabel;
         ctx.font = "400 10.5px " + EXPORT_FONT;
         ctx.fillText(label.toUpperCase(), metaX[i], labelY);
-        ctx.fillStyle = "#F5F5F4";
+        ctx.fillStyle = pal.title;
         ctx.font = "400 13px " + MONO_FONT;
         if (label === "Lines") {
-          ctx.fillStyle = "#4ADE80";
+          ctx.fillStyle = pal.plus;
           ctx.fillText("+" + c.linesAdd, metaX[i], valueY);
           var plusW = ctx.measureText("+" + c.linesAdd).width;
-          ctx.fillStyle = "#F87171";
+          ctx.fillStyle = pal.minus;
           ctx.fillText("-" + c.linesRemove, metaX[i] + plusW + 8, valueY);
         } else if (label === "Cost") {
           ctx.fillText(c.cost, metaX[i], valueY);
@@ -1922,55 +2034,55 @@
 
     rows.forEach(function (row, i) {
       var y = 234 + i * 30;
-      if (i > 0) strokeLine(ctx, 520, y - 22, right, y - 22, "#2A2A28");
+      if (i > 0) strokeLine(ctx, 520, y - 22, right, y - 22, pal.divider);
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
-      ctx.fillStyle = "#9CA3AF";
+      ctx.fillStyle = pal.secondary;
       ctx.font = "400 12.5px " + EXPORT_FONT;
       ctx.fillText(row[0], 520, y);
       ctx.textAlign = "right";
-      ctx.fillStyle = "#F5F5F4";
+      ctx.fillStyle = pal.title;
       ctx.font = "400 12.5px " + MONO_FONT;
       ctx.fillText(row[1], right, y, 200);
     });
 
     ctx.textAlign = "left";
-    ctx.fillStyle = "#6F6F6B";
+    ctx.fillStyle = pal.faint;
     ctx.font = "400 10.5px " + EXPORT_FONT;
     ctx.fillText("30d volume \u00b7 " + fmtShort(state.lifetime), 520, 352);
 
     /* context */
-    strokeLine(ctx, x, 372, right, 372, "#2A2A28");
+    strokeLine(ctx, x, 372, right, 372, pal.divider);
 
-    ctx.fillStyle = "#F5F5F4";
+    ctx.fillStyle = pal.title;
     ctx.font = "600 13px " + EXPORT_FONT;
     ctx.textBaseline = "alphabetic";
     ctx.fillText("What's using your limits?", x, 398);
 
     ctx.font = "400 11.5px " + EXPORT_FONT;
     var modelPillW = ctx.measureText(c.modelFilter).width + 34;
-    drawPill(ctx, right, 390, c.modelFilter);
-    drawPill(ctx, right - modelPillW - 8, 390, rangeLabel(c.range));
+    drawPill(ctx, right, 390, c.modelFilter, pal);
+    drawPill(ctx, right - modelPillW - 8, 390, rangeLabel(c.range), pal);
 
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "#9CA3AF";
+    ctx.fillStyle = pal.secondary;
     ctx.font = "400 11.5px " + EXPORT_FONT;
     ctx.fillText("Last " + rangeLabel(c.range) + " \u00b7 approximate, overlapping measures \u00b7 this machine only, excludes claude.ai", x, 424);
 
     ctx.font = "600 12.5px " + EXPORT_FONT;
-    ctx.fillStyle = "#F5F5F4";
+    ctx.fillStyle = pal.title;
     var shareText = currentShare() + "%";
     ctx.fillText(shareText, x, 450);
     var shareW = ctx.measureText(shareText).width;
 
     ctx.font = "400 12.5px " + EXPORT_FONT;
-    ctx.fillStyle = "#D6D6D2";
+    ctx.fillStyle = pal.bodySoft;
     var rest = "ran above 150k context";
     ctx.fillText(rest, x + shareW + 6, 450);
     var restW = ctx.measureText(rest).width;
     ctx.beginPath();
     ctx.setLineDash([2, 2]);
-    ctx.strokeStyle = "#9CA3AF";
+    ctx.strokeStyle = pal.secondary;
     ctx.lineWidth = 1;
     ctx.moveTo(x + shareW + 6, 454.5);
     ctx.lineTo(x + shareW + 6 + restW, 454.5);
@@ -1978,11 +2090,11 @@
     ctx.setLineDash([]);
 
     /* tip */
-    strokeLine(ctx, x, 476, right, 476, "#2A2A28");
-    ctx.fillStyle = "#F5F5F4";
+    strokeLine(ctx, x, 476, right, 476, pal.divider);
+    ctx.fillStyle = pal.title;
     ctx.font = "600 12px " + EXPORT_FONT;
     ctx.fillText("Tip", x, 498);
-    ctx.fillStyle = "#9CA3AF";
+    ctx.fillStyle = pal.secondary;
     ctx.font = "400 11.5px " + EXPORT_FONT;
     ctx.fillText("Longer sessions are more expensive even when cached. /compact mid-task, /clear when switching to new tasks.", x, 518, innerW);
 
@@ -2005,13 +2117,16 @@
     var ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
 
-    ctx.fillStyle = "#141413";
+    var pal = exportPalette("claude-tokens");
+    var tkPal = TK_COLORS[state.theme] || TK_COLORS.dark;
+
+    ctx.fillStyle = pal.canvas;
     ctx.fillRect(0, 0, W, H);
 
     roundRect(ctx, cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1, 16);
-    ctx.fillStyle = "#262624";
+    ctx.fillStyle = pal.cardFill;
     ctx.fill();
-    ctx.strokeStyle = "#363633";
+    ctx.strokeStyle = pal.cardStroke;
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -2027,13 +2142,13 @@
     var ovW = ctx.measureText("Overview").width + 32;
     if (!isModels) {
       roundRect(ctx, x, pillY, ovW, pillH, pillH / 2);
-      ctx.fillStyle = "#333330";
+      ctx.fillStyle = pal.pillFill;
       ctx.fill();
-      ctx.strokeStyle = "#42423F";
+      ctx.strokeStyle = pal.pillStroke;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
-    ctx.fillStyle = isModels ? "#9CA3AF" : "#FFFFFF";
+    ctx.fillStyle = isModels ? pal.secondary : pal.pillText;
     ctx.textAlign = "center";
     ctx.fillText("Overview", x + ovW / 2, pillY + pillH / 2 + 1);
 
@@ -2042,13 +2157,13 @@
     var modW = ctx.measureText("Models").width + 32;
     if (isModels) {
       roundRect(ctx, modX, pillY, modW, pillH, pillH / 2);
-      ctx.fillStyle = "#333330";
+      ctx.fillStyle = pal.pillFill;
       ctx.fill();
-      ctx.strokeStyle = "#42423F";
+      ctx.strokeStyle = pal.pillStroke;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
-    ctx.fillStyle = isModels ? "#FFFFFF" : "#9CA3AF";
+    ctx.fillStyle = isModels ? pal.pillText : pal.secondary;
     ctx.textAlign = "center";
     ctx.fillText("Models", modX + modW / 2, pillY + pillH / 2 + 1);
 
@@ -2061,12 +2176,12 @@
       var pW = ctx.measureText(pills[p]).width + 26;
       var pX = px - pW;
       roundRect(ctx, pX, 46, pW, 28, 14);
-      ctx.fillStyle = "#454542";
+      ctx.fillStyle = pal.filterFill;
       ctx.fill();
-      ctx.strokeStyle = "#55554F";
+      ctx.strokeStyle = pal.filterStroke;
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = "#FFFFFF";
+      ctx.fillStyle = pal.filterText;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(pills[p], pX + pW / 2, 61);
@@ -2093,18 +2208,18 @@
         var by = 98 + row * (boxH + gap);
 
         roundRect(ctx, bx + 0.5, by + 0.5, boxW - 1, boxH - 1, 10);
-        ctx.fillStyle = "#333330";
+        ctx.fillStyle = pal.boxFill;
         ctx.fill();
-        ctx.strokeStyle = "#42423F";
+        ctx.strokeStyle = pal.boxStroke;
         ctx.lineWidth = 1;
         ctx.stroke();
 
         ctx.textAlign = "left";
         ctx.textBaseline = "alphabetic";
-        ctx.fillStyle = "#B5B5B0";
+        ctx.fillStyle = pal.label;
         ctx.font = "400 13px " + EXPORT_FONT;
         ctx.fillText(st[0], bx + 16, by + 27, boxW - 32);
-        ctx.fillStyle = "#FFFFFF";
+        ctx.fillStyle = pal.title;
         ctx.font = "700 22px " + EXPORT_FONT;
         ctx.fillText(st[1], bx + 16, by + 56, boxW - 32);
       });
@@ -2120,18 +2235,18 @@
         var h = i % 24;
         var level = tkLevel(cell, density);
         roundRect(ctx, mX + h * (mCell + mGap), mY + d * (mCell + mGap), mCell, mCell, 4);
-        ctx.fillStyle = TK_COLORS[level];
+        ctx.fillStyle = tkPal[level];
         ctx.fill();
       });
     } else {
       /* per-model breakdown */
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
-      ctx.fillStyle = "#E5E5E0";
+      ctx.fillStyle = pal.soft;
       ctx.font = "600 13px " + EXPORT_FONT;
       ctx.fillText("Per-model token breakdown", x, 122);
       ctx.textAlign = "right";
-      ctx.fillStyle = "#9CA3AF";
+      ctx.fillStyle = pal.secondary;
       ctx.font = "400 12px " + EXPORT_FONT;
       ctx.fillText(tfLabel, right, 122);
 
@@ -2144,34 +2259,34 @@
         ctx.save();
         ctx.globalAlpha = dimmed ? 0.4 : 1;
         roundRect(ctx, x + 0.5, ry + 0.5, innerW - 1, rowH - 1, 10);
-        ctx.fillStyle = "#333330";
+        ctx.fillStyle = pal.boxFill;
         ctx.fill();
-        ctx.strokeStyle = "#42423F";
+        ctx.strokeStyle = pal.boxStroke;
         ctx.lineWidth = 1;
         ctx.stroke();
 
         ctx.textAlign = "left";
         ctx.textBaseline = "alphabetic";
-        ctx.fillStyle = "#FFFFFF";
+        ctx.fillStyle = pal.title;
         ctx.font = "600 15px " + EXPORT_FONT;
         ctx.fillText(m.name, x + 18, ry + 33);
 
         ctx.textAlign = "right";
-        ctx.fillStyle = "#FFFFFF";
+        ctx.fillStyle = pal.title;
         ctx.font = "600 15px " + EXPORT_FONT;
         var valText = fmtShort(base * m.share);
         ctx.fillText(valText, right - 18, ry + 33);
         var valW = ctx.measureText(valText).width;
-        ctx.fillStyle = "#9CA3AF";
+        ctx.fillStyle = pal.secondary;
         ctx.font = "400 12.5px " + EXPORT_FONT;
         ctx.fillText(trim1(m.share * 100) + "%", right - 18 - valW - 12, ry + 33);
 
         roundRect(ctx, x + 18, ry + 52, innerW - 36, 8, 4);
-        ctx.fillStyle = "#454542";
+        ctx.fillStyle = pal.track;
         ctx.fill();
         var fillW = (innerW - 36) * Math.max(0.02, m.share / maxShare);
         roundRect(ctx, x + 18, ry + 52, fillW, 8, 4);
-        ctx.fillStyle = m.color;
+        ctx.fillStyle = tkModelColor(m);
         ctx.fill();
         ctx.restore();
       });
@@ -2179,10 +2294,10 @@
 
     /* footer comparison */
     var cardBottom = cardY + cardH;
-    strokeLine(ctx, x, cardBottom - 64, right, cardBottom - 64, "#363633");
+    strokeLine(ctx, x, cardBottom - 64, right, cardBottom - 64, pal.divider);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "#E5E5E0";
+    ctx.fillStyle = pal.soft;
     ctx.font = "400 14px " + EXPORT_FONT;
     ctx.fillText(tkFooterText(), x, cardBottom - 30, innerW);
 
@@ -2247,6 +2362,7 @@
   syncFields();
   applyView();
   applyStyle();
+  applyTheme();
   render();
   writeUrl();
 })();
