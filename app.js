@@ -978,6 +978,14 @@
   });
 
   /* -------------------------------- style ------------------------------- */
+  var STYLE_TAB = { codex: "dtab-profile", "claude-model": "dtab-claude", "claude-tokens": "dtab-tokens" };
+
+  function tabStyle(id) {
+    if (id === "dtab-claude") return "claude-model";
+    if (id === "dtab-tokens") return "claude-tokens";
+    return "codex";
+  }
+
   function applyStyle() {
     document.body.dataset.style = state.style;
     el("view-openai").hidden = state.style !== "codex";
@@ -998,6 +1006,7 @@
   function setStyle(next) {
     if (STYLES.indexOf(next) === -1) return;
     state.style = next;
+    showDrawerTab(STYLE_TAB[next]);
     applyStyle();
   }
 
@@ -1518,13 +1527,13 @@
   }
 
   drawerTabs.forEach(function (btn) {
-    btn.addEventListener("click", function () { showDrawerTab(btn.id); });
+    btn.addEventListener("click", function () { setStyle(tabStyle(btn.id)); });
     btn.addEventListener("keydown", function (e) {
       if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
       e.preventDefault();
       var i = drawerTabs.indexOf(btn);
       var next = drawerTabs[(i + (e.key === "ArrowRight" ? 1 : drawerTabs.length - 1)) % drawerTabs.length];
-      showDrawerTab(next.id);
+      setStyle(tabStyle(next.id));
       next.focus();
     });
   });
