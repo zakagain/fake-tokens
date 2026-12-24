@@ -15,7 +15,7 @@ Everything is plain HTML, CSS and JavaScript. No packages, no build step, no net
 - Change the name, handle and initials. The avatar color comes from a hash of the name and initials, so it changes by itself as you type.
 - Upload a photo for the avatar, then zoom and nudge it until the crop looks right.
 - See your tokens by day, by week, or as a running total. Hover any day, bar or point for the exact number.
-- Fill in the Codex usage card: remaining percentages for the 5-hour, weekly and code review limits and the credits count, and show or hide the Code review and Credits cards. Card text stays fixed. Bar colors follow the remaining percentage: red when low, yellow near the middle, darker yellow as it rises past 50%, and dark green when full.
+- Fill in the Codex usage card: remaining percentages for the 5-hour, weekly and code review limits and the credits count, and show or hide the Code review and Credits cards. Card text stays fixed. Bar colors follow the remaining percentage in a smooth ramp with steady brightness: coral red when low, orange and gold near the middle, then green when full.
 - Fill in the Claude model usage card: rate limits, reset times, session cost, line changes, token breakdown and the percentages in the limits section.
 - Fill in the Claude token usage card: sessions, messages, total tokens, active days, peak hour, favorite model and matrix density. The card also has Overview and Models tabs, plus model and time filters.
 - Download a clean PNG of whichever style you are looking at. The gear and buttons stay out of the picture. The export uses a fixed landscape canvas, so a phone and a desktop get the same image.

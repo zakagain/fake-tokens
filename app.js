@@ -653,15 +653,32 @@
   }
 
   /* -------------------------- Codex usage render ----------------------- */
-  // Remaining percentage drives the bar color. It darkens as the percentage
-  // rises: bright red at 0%, yellow at 50%, darker yellow at 70%, dark green at 100%.
+  // Remaining percentage drives the bar color. The hue moves smoothly from
+  // coral red at 0% through orange and gold to green at 100%, while the
+  // brightness stays about the same everywhere (CIELAB L* stays near 64-74).
+  // Stops are evenly spaced every 5%, so there are no sudden color jumps.
   var BAR_STOPS = [
-    [0, 255, 122, 122],
-    [25, 239, 68, 68],
-    [50, 250, 204, 21],
-    [70, 180, 120, 10],
-    [85, 34, 160, 72],
-    [100, 20, 100, 50]
+    [0, 251, 110, 111],
+    [5, 251, 119, 104],
+    [10, 251, 127, 97],
+    [15, 251, 134, 90],
+    [20, 251, 140, 81],
+    [25, 252, 146, 70],
+    [30, 252, 151, 54],
+    [35, 250, 157, 34],
+    [40, 243, 163, 35],
+    [45, 236, 169, 35],
+    [50, 228, 174, 35],
+    [55, 219, 178, 35],
+    [60, 209, 182, 35],
+    [65, 198, 185, 35],
+    [70, 186, 187, 35],
+    [75, 171, 189, 34],
+    [80, 154, 191, 34],
+    [85, 133, 193, 33],
+    [90, 110, 193, 53],
+    [95, 83, 193, 71],
+    [100, 44, 192, 86]
   ];
 
   function barColor(pct) {
