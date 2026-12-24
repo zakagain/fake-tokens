@@ -4,6 +4,7 @@
 
    Styles:
      codex          — pitch-black profile, stats pill, contribution heatmap.
+     codex-usage    — balance card with remaining limits and credits.
      claude-model   — charcoal usage card with limits, session and breakdown.
      claude-tokens  — terminal insights card with stat grid and activity matrix.
    ========================================================================== */
@@ -27,7 +28,7 @@
   };
   var PALETTE = ["#B84A39", "#3B6E8C", "#3A7D5C", "#7A4988", "#B5652A", "#4C51BF"];
   var VIEWS = ["daily", "weekly", "cumulative"];
-  var STYLES = ["codex", "claude-model", "claude-tokens"];
+  var STYLES = ["codex", "codex-usage", "claude-model", "claude-tokens"];
   var RANGES = ["24h", "7d", "30d"];
   var FILTERS = ["All", "Opus", "Sonnet"];
   var RANGE_KEY = { "24h": "share24", "7d": "share7", "30d": "share30" };
@@ -84,6 +85,19 @@
     current: 48,
     density: 92,
     view: "daily",
+    codexUsage: {
+      limit5: 14,
+      reset5: "Resets 1:10 PM",
+      limitWeek: 74,
+      resetWeek: "Resets Nov 13, 2025 8:10 AM",
+      codeReview: 100,
+      codeReviewInfo: "Monthly code review allowance remaining.",
+      showCodeReview: true,
+      credits: 4992,
+      creditsHelp: "Use credits to send messages beyond your plan limit",
+      creditsInfo: "Credits are used after your plan limit is reached.",
+      showCredits: true
+    },
     claude: {
       model: "Opus 5",
       limit5: 100,
@@ -194,6 +208,29 @@
   var state = null;
   var initialsAuto = true;
 
+  function sanitizeCodexUsage(raw) {
+    var d = DEFAULTS.codexUsage;
+    var out = Object.assign({}, d, raw || {});
+
+    // Card text is fixed. Stored or old custom text falls back to the defaults.
+    ["reset5", "resetWeek", "codeReviewInfo", "creditsHelp", "creditsInfo"].forEach(function (key) {
+      out[key] = d[key];
+    });
+
+    ["limit5", "limitWeek", "codeReview"].forEach(function (key) {
+      var n = Number(out[key]);
+      out[key] = isFinite(n) ? clamp(Math.round(n), 0, 100) : d[key];
+    });
+
+    var credits = Number(out.credits);
+    out.credits = isFinite(credits) ? clamp(Math.round(credits), 0, 1e12) : d.credits;
+
+    out.showCodeReview = out.showCodeReview !== false;
+    out.showCredits = out.showCredits !== false;
+
+    return out;
+  }
+
   function sanitizeClaude(raw) {
     var d = DEFAULTS.claude;
     var out = Object.assign({}, d, raw || {});
@@ -271,6 +308,7 @@
       current: raw.current === undefined || raw.current === null || raw.current === "" ? DEFAULTS.current : clamp(Math.round(Number(raw.current) || 0), 0, 100000),
       density: clamp(Math.round(Number(raw.density) || DEFAULTS.density), 50, 100),
       view: VIEWS.indexOf(raw.view) === -1 ? "daily" : raw.view,
+      codexUsage: sanitizeCodexUsage(raw.codexUsage),
       claude: sanitizeClaude(raw.claude),
       tokens: sanitizeTokens(raw.tokens)
     };
@@ -400,10 +438,6 @@
     try {
       history.replaceState(null, "", location.pathname + "?" + shareQuery());
     } catch (e) { /* file:// or sandboxed contexts */ }
-  }
-
-  function shareUrl() {
-    return location.href.split("#")[0].split("?")[0] + "?" + shareQuery();
   }
 
   /* ---------------------------- data model ---------------------------- */
@@ -616,6 +650,67 @@
 
     el("s-longest").textContent = state.longest + (state.longest === 1 ? " day" : " days");
     el("s-current").textContent = state.current + (state.current === 1 ? " day" : " days");
+  }
+
+  /* -------------------------- Codex usage render ----------------------- */
+  // Remaining percentage drives the bar color. It darkens as the percentage
+  // rises: bright red at 0%, yellow at 50%, darker yellow at 70%, dark green at 100%.
+  var BAR_STOPS = [
+    [0, 255, 122, 122],
+    [25, 239, 68, 68],
+    [50, 250, 204, 21],
+    [70, 180, 120, 10],
+    [85, 34, 160, 72],
+    [100, 20, 100, 50]
+  ];
+
+  function barColor(pct) {
+    var p = clamp(Number(pct) || 0, 0, 100);
+    var a = BAR_STOPS[0];
+    var b = BAR_STOPS[BAR_STOPS.length - 1];
+    for (var i = 0; i < BAR_STOPS.length - 1; i++) {
+      if (p >= BAR_STOPS[i][0] && p <= BAR_STOPS[i + 1][0]) {
+        a = BAR_STOPS[i];
+        b = BAR_STOPS[i + 1];
+        break;
+      }
+    }
+    var t = b[0] === a[0] ? 0 : (p - a[0]) / (b[0] - a[0]);
+    var r = Math.round(a[1] + (b[1] - a[1]) * t);
+    var g = Math.round(a[2] + (b[2] - a[2]) * t);
+    var bl = Math.round(a[3] + (b[3] - a[3]) * t);
+    return "rgb(" + r + "," + g + "," + bl + ")";
+  }
+
+  function paintBar(id, pct) {
+    var bar = el(id);
+    if (!bar) return;
+    bar.style.width = pctText(pct);
+    bar.style.backgroundColor = barColor(pct);
+  }
+
+  function renderCodexUsage() {
+    var u = state.codexUsage;
+
+    el("cu-pct5").textContent = pctText(u.limit5);
+    paintBar("cu-bar5", u.limit5);
+    el("cu-reset5").textContent = u.reset5;
+
+    el("cu-pctWeek").textContent = pctText(u.limitWeek);
+    paintBar("cu-barWeek", u.limitWeek);
+    el("cu-resetWeek").textContent = u.resetWeek;
+
+    el("cu-tileReview").hidden = !u.showCodeReview;
+    el("cu-pctReview").textContent = pctText(u.codeReview);
+    paintBar("cu-barReview", u.codeReview);
+    el("cu-infoReview").title = u.codeReviewInfo;
+    el("cu-infoReview").setAttribute("aria-label", u.codeReviewInfo);
+
+    el("cu-tileCredits").hidden = !u.showCredits;
+    el("cu-credits").textContent = nf.format(u.credits);
+    el("cu-help").textContent = u.creditsHelp;
+    el("cu-infoCredits").title = u.creditsInfo;
+    el("cu-infoCredits").setAttribute("aria-label", u.creditsInfo);
   }
 
   /* --------------------------- Claude render --------------------------- */
@@ -999,9 +1094,10 @@
   });
 
   /* -------------------------------- style ------------------------------- */
-  var STYLE_TAB = { codex: "dtab-profile", "claude-model": "dtab-claude", "claude-tokens": "dtab-tokens" };
+  var STYLE_TAB = { codex: "dtab-profile", "codex-usage": "dtab-codex-usage", "claude-model": "dtab-claude", "claude-tokens": "dtab-tokens" };
 
   function tabStyle(id) {
+    if (id === "dtab-codex-usage") return "codex-usage";
     if (id === "dtab-claude") return "claude-model";
     if (id === "dtab-tokens") return "claude-tokens";
     return "codex";
@@ -1010,6 +1106,7 @@
   function applyStyle() {
     document.body.dataset.style = state.style;
     el("view-openai").hidden = state.style !== "codex";
+    el("view-codex-usage").hidden = state.style !== "codex-usage";
     el("view-claude").hidden = state.style !== "claude-model";
     el("view-claude-tokens").hidden = state.style !== "claude-tokens";
 
@@ -1017,9 +1114,25 @@
       btn.setAttribute("aria-pressed", String(btn.dataset.styleBtn === state.style));
     });
 
+    // On narrow screens the top bar style switcher scrolls sideways.
+    // Keep the active style button in view.
+    var sw = document.querySelector(".topbar .style-switch");
+    if (sw && sw.scrollWidth > sw.clientWidth + 1) {
+      var activeBtn = sw.querySelector('[data-style-btn="' + state.style + '"]');
+      if (activeBtn) {
+        var br = activeBtn.getBoundingClientRect();
+        var sr = sw.getBoundingClientRect();
+        sw.scrollTo({
+          left: sw.scrollLeft + (br.left + br.width / 2) - (sr.left + sr.width / 2),
+          behavior: "smooth"
+        });
+      }
+    }
+
     hideTip();
 
     if (state.style === "codex") renderCharts();
+    if (state.style === "codex-usage") renderCodexUsage();
     if (state.style === "claude-tokens") renderTokens();
     save();
   }
@@ -1106,6 +1219,7 @@
   function render() {
     renderProfile();
     renderStats();
+    renderCodexUsage();
     renderClaude();
     renderTokens();
 
@@ -1230,6 +1344,13 @@
   var tkFavoriteInput = el("fTkFavorite");
   var tkDensityInput = el("fTkDensity");
 
+  var cuLimit5Input = el("fCuLimit5");
+  var cuLimitWeekInput = el("fCuLimitWeek");
+  var cuReviewInput = el("fCuReview");
+  var cuCreditsInput = el("fCuCredits");
+  var cuShowReviewInput = el("fCuShowReview");
+  var cuShowCreditsInput = el("fCuShowCredits");
+
   function setStatus(message) {
     statusLine.textContent = message;
     clearTimeout(setStatus.timer);
@@ -1295,6 +1416,14 @@
     tkFavoriteInput.value = tk.favoriteModel;
     tkDensityInput.value = tk.density;
     el("tkDensityVal").textContent = tk.density + "%";
+
+    var cu = state.codexUsage;
+    cuLimit5Input.value = cu.limit5;
+    cuLimitWeekInput.value = cu.limitWeek;
+    cuReviewInput.value = cu.codeReview;
+    cuCreditsInput.value = cu.credits;
+    cuShowReviewInput.checked = cu.showCodeReview;
+    cuShowCreditsInput.checked = cu.showCredits;
   }
 
   /* profile fields */
@@ -1531,6 +1660,37 @@
     render();
   });
 
+  /* Codex usage fields */
+  function bindCodexUsagePct(input, key) {
+    input.addEventListener("input", function () {
+      var n = toInt(input.value);
+      if (n === null) return;
+      state.codexUsage[key] = clamp(n, 0, 100);
+      render();
+    });
+  }
+
+  bindCodexUsagePct(cuLimit5Input, "limit5");
+  bindCodexUsagePct(cuLimitWeekInput, "limitWeek");
+  bindCodexUsagePct(cuReviewInput, "codeReview");
+
+  cuCreditsInput.addEventListener("input", function () {
+    var n = toInt(cuCreditsInput.value);
+    if (n === null) return;
+    state.codexUsage.credits = n;
+    render();
+  });
+
+  cuShowReviewInput.addEventListener("change", function () {
+    state.codexUsage.showCodeReview = cuShowReviewInput.checked;
+    render();
+  });
+
+  cuShowCreditsInput.addEventListener("change", function () {
+    state.codexUsage.showCredits = cuShowCreditsInput.checked;
+    render();
+  });
+
   el("rangeSelect").addEventListener("change", function () {
     state.claude.range = RANGES.indexOf(this.value) === -1 ? "24h" : this.value;
     renderClaude();
@@ -1551,17 +1711,8 @@
     });
   });
 
-  el("copyShare").addEventListener("click", function () {
-    writeUrl();
-    copyText(shareUrl()).then(function () {
-      setStatus("Share link copied.");
-    }, function () {
-      setStatus("Copy failed. Your browser blocked it.");
-    });
-  });
-
   /* drawer */
-  var drawerTabs = [el("dtab-profile"), el("dtab-claude"), el("dtab-tokens")];
+  var drawerTabs = [el("dtab-profile"), el("dtab-codex-usage"), el("dtab-claude"), el("dtab-tokens")];
 
   function showDrawerTab(id) {
     drawerTabs.forEach(function (btn) {
@@ -1587,7 +1738,7 @@
   function openDrawer() {
     lastFocus = document.activeElement;
     hideTip();
-    var tabId = state.style === "claude-model" ? "dtab-claude" : state.style === "claude-tokens" ? "dtab-tokens" : "dtab-profile";
+    var tabId = STYLE_TAB[state.style] || "dtab-profile";
     showDrawerTab(tabId);
     scrim.removeAttribute("inert");
     drawer.removeAttribute("inert");
@@ -1595,7 +1746,7 @@
     drawer.classList.add("open");
     el("gear").setAttribute("aria-expanded", "true");
 
-    var target = state.style === "claude-model" ? modelInput : state.style === "claude-tokens" ? tkSessionsInput : nameInput;
+    var target = state.style === "claude-model" ? modelInput : state.style === "claude-tokens" ? tkSessionsInput : state.style === "codex-usage" ? cuLimit5Input : nameInput;
     target.focus();
     if (target.select) target.select();
   }
@@ -1664,6 +1815,20 @@
         canvas: "#F4F5F7", pillFill: "#EBEDF0", pillStroke: "#D8DCE3", divider: "#DFE3EA",
         title: "#111318", secondary: "#5C6470", avatarInk: "#FAF9F6",
         peakStroke: "rgba(29,78,216,0.8)", peakGlow: "rgba(59,130,246,0.45)"
+      }
+    },
+    "codex-usage": {
+      dark: {
+        canvas: "#1B1B1B", cardFill: "#202020", cardStroke: "#2E2E2E",
+        title: "#FFFFFF", label: "#A1A1AA", value: "#FFFFFF", valueSoft: "#DEDEDE",
+        muted: "#A1A1AA", track: "#E6E6E6", info: "#A1A1AA",
+        plusBg: "#FFFFFF", plusFg: "#1B1B1B"
+      },
+      light: {
+        canvas: "#F4F4F2", cardFill: "#FFFFFF", cardStroke: "#E2E2DD",
+        title: "#1A1A18", label: "#6B6B66", value: "#1A1A18", valueSoft: "#33332F",
+        muted: "#6B6B66", track: "#E7E7E3", info: "#6B6B66",
+        plusBg: "#1A1A18", plusFg: "#FFFFFF"
       }
     },
     "claude-model": {
@@ -2304,10 +2469,167 @@
     return canvas;
   }
 
+  function drawInfoDot(ctx, cx, cy, r, color) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.font = "600 " + Math.round(r * 1.3) + "px " + EXPORT_FONT;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("i", cx, cy + 0.5);
+    ctx.restore();
+  }
+
+  function drawPlusBadge(ctx, cx, cy, r, pal) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = pal.plusBg;
+    ctx.fill();
+    ctx.strokeStyle = pal.plusFg;
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    var arm = r * 0.42;
+    ctx.beginPath();
+    ctx.moveTo(cx - arm, cy);
+    ctx.lineTo(cx + arm, cy);
+    ctx.moveTo(cx, cy - arm);
+    ctx.lineTo(cx, cy + arm);
+    ctx.stroke();
+  }
+
+  // Fixed landscape canvas. The export never reads the viewport or screen
+  // size: it is always 960 logical px wide with a 2-column tile grid, so a
+  // phone and a desktop get the same picture. Only the number of rows follows
+  // the hidden tiles. Card height matches the on-screen tile (164px).
+  function exportCodexUsagePNG() {
+    var u = state.codexUsage;
+    var scale = 2;
+    var W = 960;
+    var padX = 24;
+    var gap = 16;
+    var cardH = 164;
+    var gridW = W - padX * 2;
+    var cardW = (gridW - gap) / 2;
+
+    var cards = [
+      { kind: "limit", label: "5 hour usage limit", pct: u.limit5, reset: u.reset5 },
+      { kind: "limit", label: "Weekly usage limit", pct: u.limitWeek, reset: u.resetWeek }
+    ];
+    if (u.showCodeReview) cards.push({ kind: "review", label: "Code review", pct: u.codeReview, info: u.codeReviewInfo });
+    if (u.showCredits) cards.push({ kind: "credits", label: "Credits remaining", credits: u.credits, help: u.creditsHelp, info: u.creditsInfo });
+
+    var rows = Math.ceil(cards.length / 2);
+    var gridTop = 78;
+    var H = gridTop + rows * cardH + Math.max(0, rows - 1) * gap + 28;
+
+    var canvas = document.createElement("canvas");
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    var ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+
+    var pal = exportPalette("codex-usage");
+    ctx.fillStyle = pal.canvas;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = pal.title;
+    ctx.font = "700 22px " + EXPORT_FONT;
+    ctx.fillText("Balance", padX, 54);
+
+    cards.forEach(function (card, i) {
+      var col = i % 2;
+      var row = Math.floor(i / 2);
+      var x = padX + col * (cardW + gap);
+      var y = gridTop + row * (cardH + gap);
+
+      roundRect(ctx, x + 0.5, y + 0.5, cardW - 1, cardH - 1, 16);
+      ctx.fillStyle = pal.cardFill;
+      ctx.fill();
+      ctx.strokeStyle = pal.cardStroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      var px = x + 26;
+      var right = x + cardW - 26;
+      var innerW = right - px;
+
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = pal.label;
+      ctx.font = "400 14px " + EXPORT_FONT;
+      ctx.fillText(card.label, px, y + 42, innerW);
+
+      if (card.kind === "credits") {
+        drawPlusBadge(ctx, right - 17, y + 40, 17, pal);
+
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = pal.value;
+        ctx.font = "700 26px " + EXPORT_FONT;
+        ctx.fillText(nf.format(card.credits), px, y + 88, innerW - 40);
+
+        ctx.fillStyle = pal.muted;
+        ctx.font = "400 12.5px " + EXPORT_FONT;
+        var maxW = innerW - 24;
+        ctx.fillText(card.help, px, y + 132, maxW);
+        var helpW = Math.min(ctx.measureText(card.help).width, maxW);
+        drawInfoDot(ctx, px + helpW + 14, y + 128, 7, pal.info);
+      } else {
+        var pctStr = pctText(card.pct);
+        ctx.fillStyle = pal.value;
+        ctx.font = "700 26px " + EXPORT_FONT;
+        var pctW = ctx.measureText(pctStr).width;
+        ctx.fillText(pctStr, px, y + 84);
+        ctx.fillStyle = pal.valueSoft;
+        ctx.font = "400 18px " + EXPORT_FONT;
+        ctx.fillText("remaining", px + pctW + 9, y + 84);
+        if (card.kind === "review") {
+          var remW = ctx.measureText("remaining").width;
+          drawInfoDot(ctx, px + pctW + 9 + remW + 18, y + 77.5, 8, pal.info);
+        }
+
+        var barY = y + 100;
+        roundRect(ctx, px, barY, innerW, 10, 5);
+        ctx.fillStyle = pal.track;
+        ctx.fill();
+        var fillW = innerW * clamp(card.pct, 0, 100) / 100;
+        if (fillW > 0.5) {
+          roundRect(ctx, px, barY, Math.max(fillW, 10), 10, 5);
+          ctx.fillStyle = barColor(card.pct);
+          ctx.fill();
+        }
+
+        if (card.kind === "limit") {
+          ctx.fillStyle = pal.muted;
+          ctx.font = "400 12.5px " + EXPORT_FONT;
+          ctx.fillText(card.reset, px, y + 138, innerW);
+        }
+      }
+    });
+
+    return canvas;
+  }
+
   function exportPNG() {
+    if (state.style === "codex-usage") return exportCodexUsagePNG();
     if (state.style === "claude-model") return exportClaudePNG();
     if (state.style === "claude-tokens") return exportClaudeTokensPNG();
     return exportOpenAIPNG();
+  }
+
+  function triggerDownload(href, name) {
+    var a = document.createElement("a");
+    a.href = href;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   el("downloadPng").addEventListener("click", function () {
@@ -2315,27 +2637,27 @@
       var canvas = exportPNG();
       var name = "token-activity-" + ((state.handle || "profile").replace(/^@/, "").replace(/[^\w.-]/g, "") || "profile") + ".png";
 
+      // Some mobile browsers fail to encode a large canvas to a blob.
+      // Fall back to a data URL so the same image still downloads.
+      var saveDataUrl = function () {
+        try {
+          triggerDownload(canvas.toDataURL("image/png"), name);
+          setStatus("PNG downloaded.");
+        } catch (e) {
+          setStatus("PNG export failed.");
+        }
+      };
+
       if (canvas.toBlob) {
         canvas.toBlob(function (blob) {
-          if (!blob) { setStatus("PNG export failed."); return; }
+          if (!blob) { saveDataUrl(); return; }
           var url = URL.createObjectURL(blob);
-          var a = document.createElement("a");
-          a.href = url;
-          a.download = name;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
+          triggerDownload(url, name);
           setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
           setStatus("PNG downloaded.");
         }, "image/png");
       } else {
-        var a2 = document.createElement("a");
-        a2.href = canvas.toDataURL("image/png");
-        a2.download = name;
-        document.body.appendChild(a2);
-        a2.click();
-        a2.remove();
-        setStatus("PNG downloaded.");
+        saveDataUrl();
       }
     } catch (e) {
       setStatus("PNG export failed.");
